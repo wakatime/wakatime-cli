@@ -105,12 +105,18 @@ func TestSprocketRunMetadataAndCwdBeforeCutoff(t *testing.T) {
 		}},
 	})
 
-	got, err := (Sprocket{After: time.UnixMilli(2500)}).Parse(t.Context())
+	mainFile := filepath.ToSlash(filepath.Join(changed, "main.go"))
+	got, err := (Sprocket{
+		After:      time.UnixMilli(2500),
+		UserAgents: map[string]string{mainFile: "neovim/0.12 wakatime.nvim/12.0.0"},
+	}).Parse(t.Context())
 	require.NoError(t, err)
 	require.Len(t, got, 4)
-	assert.Equal(t, filepath.ToSlash(filepath.Join(changed, "main.go")), got[1].Entity)
+	assert.Equal(t, mainFile, got[1].Entity)
 	assert.Equal(t, changed, got[1].ProjectPathOverride)
-	assert.Equal(t, "Sprocket/0.5.3", got[1].UserAgent)
+	assert.Contains(t, got[0].UserAgent, "neovim/0.12")
+	assert.Contains(t, got[0].UserAgent, "Sprocket/0.5.3")
+	assert.Equal(t, got[0].UserAgent, got[1].UserAgent)
 	assert.Equal(t, filepath.ToSlash(filepath.Join(second, "other.go")), got[3].Entity)
 	assert.Equal(t, second, got[3].ProjectPathOverride)
 	assert.Equal(t, "Sprocket/0.6.0", got[3].UserAgent)
@@ -191,6 +197,23 @@ func TestSprocketSyncRollingChunk(t *testing.T) {
 	got, err = parseAIHeartbeats(t.Context(), after, nil, config)
 	require.NoError(t, err)
 	require.Empty(t, got)
+}
+
+func TestSprocketContinuesAfterOversizedRecord(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SPROCKET_DATA_DIR", root)
+	thread := filepath.Join(root, "transcripts", "user", "oversized")
+	sprocketWriteRun(t, thread, "run", root, "0.5.3")
+
+	oversized := `{"kind":"prompt","runId":"run","createdAt":1000,"prompt":{"text":"` +
+		strings.Repeat("x", maxTranscriptLineSize) + `"}}`
+	sprocketWrite(t, filepath.Join(thread, "parts", "00000000.jsonl"),
+		oversized+"\n"+`{"kind":"prompt","runId":"run","createdAt":2000,"prompt":{"text":"Still here"}}`)
+
+	got, err := (Sprocket{}).Parse(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, 10, got[0].AIPromptLength)
 }
 
 func sprocketWriteRun(t *testing.T, thread, run, workspace, version string) {

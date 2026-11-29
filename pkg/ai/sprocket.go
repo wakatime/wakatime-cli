@@ -4,13 +4,17 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
+	"github.com/wakatime/wakatime-cli/pkg/log"
 )
 
 // Sprocket contains parameters for detecting heartbeats from Sprocket transcripts.
@@ -84,31 +88,97 @@ func (g Sprocket) Parse(ctx context.Context) (Heartbeats, error) {
 
 	var heartbeats Heartbeats
 
+	previous := sprocketSourcesByThread(g.checkpoint)
+	next := make(map[string]checkpointSource)
+
 	for _, path := range paths {
-		parsed, err := g.parseThread(ctx, filepath.Dir(path))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		thread := filepath.Dir(path)
+
+		parsed, sources, err := g.parseThread(ctx, thread, previous[thread])
 		if err != nil {
 			return nil, err
 		}
 
 		heartbeats = append(heartbeats, parsed...)
+
+		maps.Copy(next, sources)
+	}
+
+	if g.checkpoint != nil {
+		g.checkpoint.Sources = next
 	}
 
 	return heartbeats, nil
 }
 
-func (g Sprocket) parseThread(ctx context.Context, thread string) (Heartbeats, error) {
-	paths, err := filepath.Glob(filepath.Join(thread, "wakatime", "*.json"))
+func (g Sprocket) parseThread(
+	ctx context.Context, thread string, previous map[string]checkpointSource,
+) (Heartbeats, map[string]checkpointSource, error) {
+	sidecars, err := filepath.Glob(filepath.Join(thread, "wakatime", "*.json"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
+	if len(sidecars) == 0 {
+		return nil, nil, nil
+	}
+
+	chunks, err := filepath.Glob(filepath.Join(thread, "parts", "*.jsonl"))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var sources map[string]checkpointSource
+
+	if g.checkpoint != nil {
+		// Snapshot before reading so concurrent writes are picked up on the next pass.
+		sources = sprocketThreadSources(sidecars, chunks)
+
+		if sources != nil && maps.EqualFunc(previous, sources, func(a, b checkpointSource) bool {
+			return a.Size == b.Size && a.Modified.Equal(b.Modified)
+		}) {
+			return nil, sources, nil
+		}
+	}
+
+	runs := sprocketReadRuns(sidecars, sources)
+	if len(runs) == 0 {
+		return nil, sources, nil
+	}
+
+	var heartbeats Heartbeats
+
+	session := filepath.Base(thread)
+
+	for _, path := range chunks {
+		parsed, err := g.parseChunk(ctx, path, session, runs)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		heartbeats = append(heartbeats, parsed...)
+	}
+
+	return heartbeats, sources, nil
+}
+
+func sprocketReadRuns(paths []string, sources map[string]checkpointSource) map[string]*sprocketRun {
 	runs := make(map[string]*sprocketRun)
 
 	for _, path := range paths {
-		var run sprocketRun
-
 		raw, err := os.ReadFile(filepath.Clean(path))
-		if err != nil || json.Unmarshal(raw, &run) != nil || !filepath.IsAbs(run.WorkspacePath) {
+		if err != nil {
+			// Retry unreadable sidecars even if their size and mtime don't change.
+			delete(sources, path)
+			continue
+		}
+
+		var run sprocketRun
+		if json.Unmarshal(raw, &run) != nil || !filepath.IsAbs(run.WorkspacePath) {
 			continue
 		}
 
@@ -116,27 +186,7 @@ func (g Sprocket) parseThread(ctx context.Context, thread string) (Heartbeats, e
 		runs[strings.TrimSuffix(filepath.Base(path), ".json")] = &run
 	}
 
-	if len(runs) == 0 {
-		return nil, nil
-	}
-
-	paths, err = filepath.Glob(filepath.Join(thread, "parts", "*.jsonl"))
-	if err != nil {
-		return nil, err
-	}
-
-	var heartbeats Heartbeats
-
-	for _, path := range paths {
-		parsed, err := g.parseChunk(ctx, path, filepath.Base(thread), runs)
-		if err != nil {
-			return nil, err
-		}
-
-		heartbeats = append(heartbeats, parsed...)
-	}
-
-	return heartbeats, nil
+	return runs
 }
 
 func (g Sprocket) parseChunk(
@@ -148,23 +198,39 @@ func (g Sprocket) parseChunk(
 	}
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed opening Sprocket chunk %q: %w", path, err)
 	}
 
-	defer file.Close() // nolint:errcheck
+	defer file.Close() //nolint:errcheck,gosec
 
 	var heartbeats Heartbeats
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), maxTranscriptLineSize)
+	reader := bufio.NewReaderSize(file, 64*1024)
+	logger := log.Extract(ctx)
 
-	for scanner.Scan() {
+	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 
+		line, err := grokBuildReadJSONLLine(reader, maxTranscriptLineSize)
+		if errors.Is(err, errGrokBuildLineTooLong) {
+			logger.Warnf("skipping oversized Sprocket record in %q", path)
+
+			continue
+		}
+
+		if errors.Is(err, io.EOF) && len(line) == 0 {
+			break
+		}
+
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("failed reading Sprocket chunk %q: %w", path, err)
+		}
+
 		var part sprocketPart
-		if json.Unmarshal(scanner.Bytes(), &part) != nil {
+
+		if json.Unmarshal(line, &part) != nil {
 			continue
 		}
 
@@ -174,10 +240,6 @@ func (g Sprocket) parseChunk(
 		}
 
 		heartbeats = append(heartbeats, g.partHeartbeats(part, session, run)...)
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("failed reading Sprocket chunk %q: %w", path, err)
 	}
 
 	return heartbeats, nil
@@ -384,10 +446,13 @@ func (g Sprocket) eventHeartbeats(event genericAIEvent, version string) Heartbea
 	}
 
 	heartbeats := genericAIEventHeartbeats(g, ParserConfig(g), event)
+
+	userAgent := aiUserAgentWithModelAndEditor(
+		heartbeats[len(heartbeats)-1].Entity, g.UserAgents, g.FallbackUserAgent, event.model, "", aiPlugin(g, version),
+	)
+
 	for i := range heartbeats {
-		heartbeats[i].UserAgent = aiUserAgentWithModelAndEditor(
-			heartbeats[i].Entity, g.UserAgents, g.FallbackUserAgent, event.model, "", aiPlugin(g, version),
-		)
+		heartbeats[i].UserAgent = userAgent
 		heartbeats[i].ProjectPathOverride = event.cwd
 	}
 
