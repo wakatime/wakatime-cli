@@ -76,6 +76,11 @@ func Filter(ctx context.Context, h heartbeat.Heartbeat, config Config) error {
 		return fmt.Errorf("filter file: %s", err)
 	}
 
+	err = filterNonFileEntity(ctx, h, config)
+	if err != nil {
+		return fmt.Errorf("filter project folder: %s", err)
+	}
+
 	return nil
 }
 
@@ -99,6 +104,33 @@ func filterByPattern(ctx context.Context, entity string, include, exclude []rege
 		if pattern.MatchString(ctx, entity) {
 			return fmt.Errorf("skipping because matches exclude pattern %q", pattern.String())
 		}
+	}
+
+	return nil
+}
+
+// filterNonFileEntity determines if a non-file heartbeat (e.g. an app heartbeat
+// generated from AI transcripts) should be skipped when only folders with a
+// wakatime project file are tracked. Non-file heartbeats have no file path to
+// check, so the project folder is used instead. Heartbeats without a project
+// folder are not filtered, because there is no folder to look in.
+// Returns an error to signal to the caller to skip the heartbeat.
+func filterNonFileEntity(ctx context.Context, h heartbeat.Heartbeat, config Config) error {
+	if !config.IncludeOnlyWithProjectFile {
+		return nil
+	}
+
+	if h.EntityType == heartbeat.FileType {
+		return nil
+	}
+
+	if h.ProjectPathOverride == "" {
+		return nil
+	}
+
+	_, ok := project.FindFileOrDirectory(ctx, h.ProjectPathOverride, project.WakaTimeProjectFile)
+	if !ok {
+		return fmt.Errorf("skipping because missing .wakatime-project file in parent path")
 	}
 
 	return nil
