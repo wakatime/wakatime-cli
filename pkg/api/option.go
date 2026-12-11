@@ -216,11 +216,12 @@ func WithTimeout(timeout time.Duration) Option {
 
 // WithHostname sets the X-Machine-Name header to the passed in hostname.
 func WithHostname(hostname string) Option {
+	encodedHostname := url.QueryEscape(hostname)
+
 	return func(c *Client) {
 		next := c.doFunc
 		c.doFunc = func(c *Client, req *http.Request) (*http.Response, error) {
-			hostname = url.QueryEscape(hostname)
-			req.Header.Set("X-Machine-Name", hostname)
+			req.Header.Set("X-Machine-Name", encodedHostname)
 
 			return next(c, req)
 		}

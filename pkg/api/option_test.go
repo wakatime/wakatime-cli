@@ -108,17 +108,18 @@ func TestOption_WithInvalidHostname(t *testing.T) {
 
 	opts := []api.Option{api.WithHostname("my+computer\n")}
 
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	require.NoError(t, err)
-
 	c := api.NewClient("", opts...)
 
-	resp, err := c.Do(t.Context(), req)
-	require.NoError(t, err)
+	for range 2 {
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		require.NoError(t, err)
 
-	defer resp.Body.Close()
+		resp, err := c.Do(t.Context(), req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
 
-	assert.Equal(t, 1, numCalls)
+	assert.Equal(t, 2, numCalls)
 }
 
 func TestOption_WithNTLM(t *testing.T) {
