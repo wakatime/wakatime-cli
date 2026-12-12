@@ -28,6 +28,7 @@ type (
 		entityName       string
 		userAgentProduct string
 		sessionID        string
+		projectPath      string
 	}
 
 	antigravityLogLine struct {
@@ -638,14 +639,21 @@ func antigravityCodeActionLineChanges(content string) (int, bool) {
 }
 
 func antigravityProjectPath(transcript antigravityTranscript) string {
+	// brain/<session>/.system_generated/logs/transcript.jsonl
 	appRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(transcript.path)))))
 
+	return antigravityWorkspace(appRoot, transcript.sessionID)
+}
+
+// antigravityWorkspace finds the workspace a conversation ran in, so brain
+// transcripts and conversation databases both get a project.
+func antigravityWorkspace(appRoot string, sessionID string) string {
 	contents, err := os.ReadFile(filepath.Clean(filepath.Join(appRoot, "cache", "last_conversations.json")))
 	if err == nil {
 		var conversations map[string]string
 		if json.Unmarshal(contents, &conversations) == nil {
-			for workspace, sessionID := range conversations {
-				if sessionID == transcript.sessionID {
+			for workspace, id := range conversations {
+				if id == sessionID {
 					return antigravityFilePath(workspace)
 				}
 			}
@@ -666,7 +674,7 @@ func antigravityProjectPath(transcript antigravityTranscript) string {
 		for scanner.Scan() {
 			var line antigravityHistoryLine
 			if json.Unmarshal(scanner.Bytes(), &line) == nil &&
-				line.ConversationID == transcript.sessionID && line.Workspace != "" {
+				line.ConversationID == sessionID && line.Workspace != "" {
 				return antigravityFilePath(line.Workspace)
 			}
 		}

@@ -4,8 +4,10 @@ package ai
 
 import (
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -160,6 +162,19 @@ func (g Gemini) parseAntigravityDB(ctx context.Context, transcript antigravityTr
 		return nil, nil
 	}
 
+	if slices.Contains(tables, "trajectory_metadata_blob") {
+		transcript.projectPath, err = antigravityDBWorkspace(ctx, db)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if transcript.projectPath == "" {
+		// conversations/<session>.db
+		appRoot := filepath.Dir(filepath.Dir(transcript.path))
+		transcript.projectPath = antigravityWorkspace(appRoot, transcript.sessionID)
+	}
+
 	steps := make(map[uint64][]byte)
 
 	if slices.Contains(tables, "steps") {
@@ -296,7 +311,7 @@ func (g Gemini) antigravityRow(transcript antigravityTranscript, idx int64, raw 
 	}
 
 	event := genericAIEvent{sessionID: transcript.sessionID, model: model, timestamp: stamp, input: int64(input),
-		output: int64(output), tokensFound: true}
+		output: int64(output), tokensFound: true, cwd: transcript.projectPath}
 
 	emitted := genericAIEventHeartbeats(g, ParserConfig(g), event)
 	for i := range emitted {
@@ -308,6 +323,38 @@ func (g Gemini) antigravityRow(transcript antigravityTranscript, idx int64, raw 
 	result := emitted
 
 	return append(result, g.antigravityTools(transcript, root, steps, event, seen)...)
+}
+
+// antigravityDBWorkspace reads the conversation's workspace URI from the
+// trajectory metadata: field 7, or field 1.1 of the workspace message.
+func antigravityDBWorkspace(ctx context.Context, db *sql.DB) (string, error) {
+	var data []byte
+
+	err := db.QueryRowContext(ctx, `SELECT data FROM trajectory_metadata_blob LIMIT 1`).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	if err := aiSQLiteRead(ctx, string(data)); err != nil {
+		return "", err
+	}
+
+	root := antigravityProto(data)
+
+	for _, uri := range []string{
+		string(antigravityField(root, 7).bytes),
+		string(antigravityField(antigravityProto(antigravityField(root, 1).bytes), 1).bytes),
+	} {
+		if strings.HasPrefix(strings.ToLower(uri), "file://") {
+			return antigravityFilePath(uri), nil
+		}
+	}
+
+	return "", nil
 }
 
 func (g Gemini) antigravityTools(transcript antigravityTranscript, root []antigravityProtoField,
@@ -370,7 +417,7 @@ func (g Gemini) antigravityTools(transcript antigravityTranscript, root []antigr
 			write := name == "write_to_file" || name == "replace_file_content" || name == "multi_replace_file_content"
 
 			activity := genericAIEvent{sessionID: transcript.sessionID, model: model, timestamp: stamp, filePath: file,
-				toolName: name, isWrite: write}
+				toolName: name, isWrite: write, cwd: transcript.projectPath}
 			if name == "write_to_file" {
 				if content, ok := args["CodeContent"].(string); ok {
 					count := countStringLines(content)
