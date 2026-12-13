@@ -583,3 +583,178 @@ func TestRunAISyncActivity_RateLimitedWithoutEntity_SavesOffline(t *testing.T) {
 	require.Len(t, queued, 1)
 	assert.Equal(t, "session", queued[0].AISession)
 }
+
+func TestRunAISyncActivity_IncludeOnlyWithProjectFile_SkipsPromptOutsideProject(t *testing.T) {
+	numCalls := runClaudePromptSyncWithIncludeOnlyWithProjectFile(t, false)
+
+	assert.Equal(t, 0, numCalls)
+}
+
+func TestRunAISyncActivity_IncludeOnlyWithProjectFile_SendsPromptInsideProject(t *testing.T) {
+	numCalls := runClaudePromptSyncWithIncludeOnlyWithProjectFile(t, true)
+
+	assert.Equal(t, 1, numCalls)
+}
+
+func runClaudePromptSyncWithIncludeOnlyWithProjectFile(t *testing.T, withProjectFile bool) int {
+	t.Helper()
+
+	resetSingleton(t)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	transcriptModifiedAt := time.Date(2026, 3, 18, 12, 0, 0, 0, time.UTC)
+
+	cwd, err := realpath.Realpath(t.TempDir())
+	require.NoError(t, err)
+
+	if withProjectFile {
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, ".wakatime-project"), []byte{}, 0o644))
+	}
+
+	cwdJSON, err := json.Marshal(cwd)
+	require.NoError(t, err)
+
+	transcriptDir := filepath.Join(home, ".claude", "projects", "sample-project")
+	require.NoError(t, os.MkdirAll(transcriptDir, 0o755))
+
+	transcriptPath := filepath.Join(transcriptDir, "session.jsonl")
+	transcript := strings.Join([]string{
+		`{"timestamp":"2026-03-18T12:00:00Z","sessionId":"claude-session","version":"2.1.45",`,
+		`"cwd":` + string(cwdJSON) + `,"isSidechain":false,"type":"user","message":{"role":"user","content":[`,
+		`{"type":"text","text":"Please refactor this function."}`,
+		`]}}`,
+	}, "") + "\n"
+	require.NoError(t, os.WriteFile(transcriptPath, []byte(transcript), 0o644))
+	require.NoError(t, os.Chtimes(transcriptPath, transcriptModifiedAt, transcriptModifiedAt))
+
+	testServerURL, router, tearDown := setupTestServer()
+	defer tearDown()
+
+	var numCalls int
+
+	router.HandleFunc("/users/current/heartbeats.bulk", func(w http.ResponseWriter, req *http.Request) {
+		numCalls++
+
+		body, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+
+		var entities []struct {
+			Category   string `json:"category"`
+			EntityType string `json:"type"`
+		}
+
+		require.NoError(t, json.Unmarshal(body, &entities))
+		require.Len(t, entities, 1)
+		assert.Equal(t, "ai coding", entities[0].Category)
+		assert.Equal(t, "app", entities[0].EntityType)
+
+		w.WriteHeader(http.StatusCreated)
+
+		f, err := os.Open("testdata/api_heartbeats_response.json")
+		require.NoError(t, err)
+
+		defer f.Close()
+
+		_, err = io.Copy(w, f)
+		require.NoError(t, err)
+	})
+
+	tmpInternalFile, err := os.CreateTemp(t.TempDir(), "wakatime-internal-config")
+	require.NoError(t, err)
+	require.NoError(t, tmpInternalFile.Close())
+
+	v := viper.New()
+	v.Set("api-url", testServerURL)
+	v.Set("heartbeat-rate-limit-seconds", 0)
+	v.Set("include-only-with-project-file", true)
+	v.Set("internal-config", tmpInternalFile.Name())
+	v.Set("key", "00000000-0000-4000-8000-000000000000")
+	v.Set("plugin", "plugin/0.0.1")
+	v.Set("timeout", 5)
+	v.Set("internal.ai_logs_last_parsed_at", time.Date(2026, 3, 18, 11, 0, 0, 0, time.UTC).Format(ini.DateFormat))
+
+	code, err := cmdheartbeat.RunAISyncActivity(t.Context(), v)
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
+
+	return numCalls
+}
+
+func TestRunAISyncActivity_IncludeOnlyWithProjectFile_RateLimited_SkipsPromptOutsideProject(t *testing.T) {
+	offlineCount := runRateLimitedClaudePromptSyncWithIncludeOnlyWithProjectFile(t, false)
+
+	assert.Equal(t, 0, offlineCount)
+}
+
+func TestRunAISyncActivity_IncludeOnlyWithProjectFile_RateLimited_SavesPromptInsideProject(t *testing.T) {
+	offlineCount := runRateLimitedClaudePromptSyncWithIncludeOnlyWithProjectFile(t, true)
+
+	assert.Equal(t, 1, offlineCount)
+}
+
+func runRateLimitedClaudePromptSyncWithIncludeOnlyWithProjectFile(t *testing.T, withProjectFile bool) int {
+	t.Helper()
+
+	resetSingleton(t)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	transcriptModifiedAt := time.Date(2026, 3, 18, 12, 0, 0, 0, time.UTC)
+
+	cwd, err := realpath.Realpath(t.TempDir())
+	require.NoError(t, err)
+
+	if withProjectFile {
+		require.NoError(t, os.WriteFile(filepath.Join(cwd, ".wakatime-project"), []byte{}, 0o644))
+	}
+
+	cwdJSON, err := json.Marshal(cwd)
+	require.NoError(t, err)
+
+	transcriptDir := filepath.Join(home, ".claude", "projects", "sample-project")
+	require.NoError(t, os.MkdirAll(transcriptDir, 0o755))
+
+	transcriptPath := filepath.Join(transcriptDir, "session.jsonl")
+	transcript := strings.Join([]string{
+		`{"timestamp":"2026-03-18T12:00:00Z","sessionId":"claude-session","version":"2.1.45",`,
+		`"cwd":` + string(cwdJSON) + `,"isSidechain":false,"type":"user","message":{"role":"user","content":[`,
+		`{"type":"text","text":"Please refactor this function."}`,
+		`]}}`,
+	}, "") + "\n"
+	require.NoError(t, os.WriteFile(transcriptPath, []byte(transcript), 0o644))
+	require.NoError(t, os.Chtimes(transcriptPath, transcriptModifiedAt, transcriptModifiedAt))
+
+	tmpInternalFile, err := os.CreateTemp(t.TempDir(), "wakatime-internal-config")
+	require.NoError(t, err)
+	require.NoError(t, tmpInternalFile.Close())
+
+	offlineQueueFile, err := os.CreateTemp(t.TempDir(), "offline-queue-file")
+	require.NoError(t, err)
+
+	defer offlineQueueFile.Close()
+
+	v := viper.New()
+	v.Set("heartbeat-rate-limit-seconds", 120)
+	v.Set("include-only-with-project-file", true)
+	v.Set("internal-config", tmpInternalFile.Name())
+	v.Set("internal.heartbeats_last_sent_at", time.Now().Format(ini.DateFormat))
+	v.Set("internal.ai_logs_last_parsed_at", time.Date(2026, 3, 18, 11, 0, 0, 0, time.UTC).Format(ini.DateFormat))
+	v.Set("key", "00000000-0000-4000-8000-000000000000")
+	v.Set("offline-queue-file", offlineQueueFile.Name())
+	v.Set("plugin", "plugin/0.0.1")
+	v.Set("timeout", 5)
+
+	code, err := cmdheartbeat.RunAISyncActivity(t.Context(), v)
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
+
+	offlineCount, err := offline.CountHeartbeats(t.Context(), offlineQueueFile.Name())
+	require.NoError(t, err)
+
+	return offlineCount
+}
