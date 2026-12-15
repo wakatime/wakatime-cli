@@ -38,6 +38,9 @@ type parserCheckpoint struct {
 	// global is this run's global cutoff (ai_logs_last_parsed_at). It is the
 	// cutoff a session gets the first time it is seen, and is never persisted.
 	global time.Time
+	// Optional per-heartbeat origins for parsers that skip individual files.
+	// Consumed by filter; not part of the persisted parser state.
+	origins []string
 }
 
 // clone deep-copies p so callers can roll back to it after a failed parser
@@ -194,9 +197,10 @@ func (c ParserConfig) sessionAfter(id string) time.Time {
 }
 
 type checkpointTokens struct {
-	Input  int64 `json:"input,omitempty"`
-	Cached int64 `json:"cached,omitempty"`
-	Output int64 `json:"output,omitempty"`
+	Origin string `json:"origin,omitempty"`
+	Input  int64  `json:"input,omitempty"`
+	Cached int64  `json:"cached,omitempty"`
+	Output int64  `json:"output,omitempty"`
 }
 
 func (p *parserCheckpoint) filter(hh Heartbeats) Heartbeats {
@@ -206,7 +210,10 @@ func (p *parserCheckpoint) filter(hh Heartbeats) Heartbeats {
 	next := make(map[string]*sessionCheckpoint)
 	occurrences := make(map[string]map[string]int)
 
-	for _, h := range hh {
+	origins := p.origins
+	p.origins = nil
+
+	for i, h := range hh {
 		previous := p.Sessions[h.AISession]
 		if previous == nil {
 			previous = &sessionCheckpoint{Cutoff: fallback}
@@ -224,9 +231,12 @@ func (p *parserCheckpoint) filter(hh Heartbeats) Heartbeats {
 			occurrences[h.AISession] = make(map[string]int)
 		}
 
-		index := occurrences[h.AISession][key]
-		occurrences[h.AISession][key]++
-		counts := checkpointTokens{h.AIInputTokens, h.AICachedInputTokens, h.AIOutputTokens}
+		counts := checkpointTokens{Input: h.AIInputTokens, Cached: h.AICachedInputTokens, Output: h.AIOutputTokens}
+		if len(origins) == len(hh) {
+			counts.Origin = origins[i]
+		}
+
+		index := checkpointOccurrence(occurrences[h.AISession], key, counts.Origin, previous.Boundary[key])
 
 		if timestamp.Equal(previous.Cutoff) && index < len(previous.Boundary[key]) {
 			old := previous.Boundary[key][index]
@@ -257,7 +267,7 @@ func (p *parserCheckpoint) filter(hh Heartbeats) Heartbeats {
 		}
 
 		if timestamp.Equal(current.Cutoff) {
-			current.Boundary[key] = append(current.Boundary[key], counts)
+			current.recordBoundary(key, counts, index, previous)
 		}
 
 		if timestamp.After(p.Cutoff) {
@@ -279,6 +289,46 @@ func (p *parserCheckpoint) filter(hh Heartbeats) Heartbeats {
 	}
 
 	return result
+}
+
+func (s *sessionCheckpoint) recordBoundary(key string, counts checkpointTokens, index int, previous *sessionCheckpoint) {
+	// Retain skipped sources in their original slots when updating one file.
+	if counts.Origin != "" && s.Cutoff.Equal(previous.Cutoff) {
+		old := previous.Boundary[key]
+		if s.Boundary[key] == nil {
+			s.Boundary[key] = append([]checkpointTokens(nil), old...)
+		}
+
+		if index < len(old) {
+			s.Boundary[key][index] = counts
+			return
+		}
+	}
+
+	s.Boundary[key] = append(s.Boundary[key], counts)
+}
+
+// Equal activities in different files share a heartbeat key. Match each
+// origin against its own occurrences; old, untagged checkpoints are consumed
+// in discovery order on the first full read after upgrading.
+func checkpointOccurrence(next map[string]int, key, origin string, old []checkpointTokens) int {
+	if origin == "" || (len(old) > 0 && old[0].Origin == "") {
+		index := next[key]
+		next[key]++
+
+		return index
+	}
+
+	slot := key + origin
+
+	index := next[slot]
+	for index < len(old) && old[index].Origin != origin {
+		index++
+	}
+
+	next[slot] = index + 1
+
+	return index
 }
 
 func checkpointHeartbeatKey(h heartbeat.Heartbeat) string {
@@ -371,6 +421,9 @@ func getSyncLastParsedAt(ctx context.Context, v *viper.Viper) (time.Time, error)
 }
 
 type checkpointSource struct {
+	Identity string    `json:"identity,omitempty"`
+	Changed  int64     `json:"changed,omitempty"`
+	Origin   string    `json:"origin,omitempty"`
 	Size     int64     `json:"size"`
 	Modified time.Time `json:"modified"`
 }

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
-	"github.com/wakatime/wakatime-cli/pkg/log"
 )
 
 // CodeBuddyCode contains parameters for detecting heartbeats from Tencent CodeBuddy Code transcripts.
@@ -39,6 +38,10 @@ var codeBuddyCodeIntegerPattern = regexp.MustCompile(`\d+`)
 
 // Parse parses Tencent CodeBuddy Code JSONL session transcripts for AI heartbeats.
 func (g CodeBuddyCode) Parse(ctx context.Context) (Heartbeats, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	home, err := aiUserHome(ctx)
 	if err != nil {
 		return nil, err
@@ -51,34 +54,9 @@ func (g CodeBuddyCode) Parse(ctx context.Context) (Heartbeats, error) {
 		return nil, err
 	}
 
-	logger := log.Extract(ctx)
-
-	var heartbeats Heartbeats
-
-	for _, transcript := range transcripts {
-		// Skip transcripts unchanged since the last sync. Old sessions keep the
-		// discovery cutoff early, so otherwise every sync reparses all of them.
-		parsed, err := parseCheckpointSource(ParserConfig(g), transcript.path, func() (Heartbeats, error) {
-			values, err := genericAIJSONLines(ctx, g.Name(), transcript.path)
-			if err != nil {
-				return nil, err
-			}
-
-			hh := g.parseTranscript(ctx, transcript, values)
-
-			return hh, ctx.Err()
-		})
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
-			}
-
-			logger.Warnf("failed parsing %s transcript %q: %s", g.Name(), transcript.path, err)
-
-			continue
-		}
-
-		heartbeats = append(heartbeats, parsed...)
+	heartbeats, err := g.parseSources(ctx, transcripts)
+	if err != nil {
+		return nil, err
 	}
 
 	g.pruneSources(transcripts)
@@ -192,6 +170,8 @@ func (g CodeBuddyCode) parseTranscript(
 	transcript codeBuddyCodeTranscript,
 	values []any,
 ) Heartbeats {
+	seen := make(map[codeBuddyResponse]bool)
+
 	defaultSessionID := genericAISessionID(transcript.path)
 	if transcript.subagent && transcript.parentID != "" {
 		defaultSessionID = transcript.parentID + "/" + defaultSessionID
@@ -208,7 +188,7 @@ func (g CodeBuddyCode) parseTranscript(
 			break
 		}
 
-		event := genericAIEventFromValue(value)
+		event := codeBuddyCodeEvent(value, seen)
 		event.sessionID = codeBuddyCodeSessionID(value, defaultSessionID)
 		event.cwd = codeBuddyCodeTopLevelString(value, "cwd")
 		event.model = codeBuddyCodeModel(value)
@@ -233,8 +213,6 @@ func (g CodeBuddyCode) parseTranscript(
 			}
 		}
 
-		codeBuddyCodeNormalizeUsage(&event)
-
 		recordType := strings.ToLower(codeBuddyCodeTopLevelString(value, "type"))
 		switch recordType {
 		case "function_call":
@@ -244,6 +222,9 @@ func (g CodeBuddyCode) parseTranscript(
 
 			callID := codeBuddyCodeCallID(value)
 			if callID != "" {
+				// A subagent may have no heartbeat until its tool completes.
+				// Retain the cutoff even if other sessions advance meanwhile.
+				ParserConfig(g).sessionAfter(event.sessionID)
 				pendingTools[callID] = codeBuddyCodeToolCall{
 					arguments: codeBuddyCodeArguments(value),
 					cwd:       event.cwd,
@@ -362,9 +343,32 @@ func (g CodeBuddyCode) fileHeartbeat(event genericAIEvent) heartbeat.Heartbeat {
 	return h
 }
 
-func codeBuddyCodeNormalizeUsage(event *genericAIEvent) {
-	rawInput := max(event.input-event.cacheCreation, 0)
-	event.input = max(rawInput-event.cachedInput, 0)
+func codeBuddyCodeNormalizeUsage(value any, event *genericAIEvent) {
+	data := codeBuddyCodeTopLevelObject(value, "providerData")
+	raw := codeBuddyCodeTopLevelObject(data, "rawUsage")
+
+	norm := codeBuddyCodeTopLevelObject(data, "usage")
+	if norm == nil {
+		norm = codeBuddyCodeTopLevelObject(value, "usage")
+	}
+
+	if norm == nil {
+		norm = codeBuddyCodeTopLevelObject(codeBuddyCodeTopLevelObject(value, "message"), "usage")
+	}
+
+	if raw == nil && norm == nil {
+		return
+	}
+
+	// Prompt totals already include cache writes. WakaTime counts those
+	// with fresh input; only cache reads have their own counter.
+	event.cachedInput = codeBuddyCacheRead(raw)
+	if event.cachedInput == 0 {
+		event.cachedInput = codeBuddyCacheRead(norm)
+	}
+
+	event.input = max(codeBuddyTokenCount(raw, norm, "prompt_tokens", "input_tokens")-event.cachedInput, 0)
+	event.output = codeBuddyTokenCount(raw, norm, "completion_tokens", "output_tokens")
 }
 
 func codeBuddyCodeFollowingModel(values []any, promptIndex int) string {
