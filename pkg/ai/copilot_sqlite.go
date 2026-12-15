@@ -112,7 +112,7 @@ func (g Copilot) reconcileSQLiteUsage(ctx context.Context, timed []copilotTimedH
 		event := genericAIEvent{sessionID: row.session, timestamp: row.timestamp, model: row.model, cwd: row.cwd,
 			input: row.input, cachedInput: row.cached, output: row.output, tokensFound: true}
 		for _, h := range genericAIEventHeartbeats(g, ParserConfig(g), event) {
-			timed = append(timed, copilotTimedHeartbeat{timestamp: row.timestamp, heartbeat: h})
+			timed = append(timed, copilotTimedHeartbeat{timestamp: row.timestamp, heartbeat: h, model: row.model})
 		}
 	}
 
@@ -279,10 +279,7 @@ func (g Copilot) parseOTelDB(ctx context.Context, path string, existing []copilo
 		duplicate := false
 
 		for _, item := range existing {
-			h := item.heartbeat
-			if h.AISession == event.sessionID && (h.AIInputTokens > 0 || h.AIOutputTokens > 0) &&
-				absFloat64(h.Time-heartbeatTimestamp(event.timestamp)) < 1 && (event.model == "" ||
-				strings.Contains(h.UserAgent, aiModelUserAgentToken(event.model, ""))) {
+			if item.matchesUsage(event) {
 				duplicate = true
 				break
 			}
@@ -295,9 +292,25 @@ func (g Copilot) parseOTelDB(ctx context.Context, path string, existing []copilo
 		}
 
 		for _, h := range genericAIEventHeartbeats(g, ParserConfig(g), event) {
-			result = append(result, copilotTimedHeartbeat{timestamp: event.timestamp, heartbeat: h})
+			result = append(result, copilotTimedHeartbeat{timestamp: event.timestamp, heartbeat: h, model: event.model})
 		}
 	}
 
 	return result, rows.Err()
+}
+
+// Chat session JSONL may have usage but no model. In that case match the
+// counters, not a model token inferred from a plugin's user agent.
+func (item copilotTimedHeartbeat) matchesUsage(event genericAIEvent) bool {
+	h := item.heartbeat
+	if h.AISession != event.sessionID || absFloat64(h.Time-heartbeatTimestamp(event.timestamp)) >= 1 ||
+		(h.AIInputTokens == 0 && h.AICachedInputTokens == 0 && h.AIOutputTokens == 0) {
+		return false
+	}
+
+	if item.model == "" || event.model == "" {
+		return h.AIInputTokens+h.AICachedInputTokens == event.input+event.cachedInput && h.AIOutputTokens == event.output
+	}
+
+	return strings.EqualFold(item.model, event.model)
 }

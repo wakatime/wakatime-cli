@@ -827,18 +827,11 @@ func aiModelUserAgentToken(model string, complexity string) string {
 		return ""
 	}
 
-	complexity = strings.Join(strings.Fields(strings.TrimSpace(complexity)), "-")
+	// Keep the effort separate so it cannot be mistaken for the model version.
+	model, complexitySuffix := aiModelComplexitySuffix(model, complexity)
 
-	complexity = strings.Trim(complexity, "-_/.")
-	if complexity != "" && !strings.HasSuffix(strings.ToLower(model), "-"+strings.ToLower(complexity)) {
-		model += "-" + complexity
-	}
-
-	if product, version, found := strings.Cut(model, "/"); found && product != "" && version != "" {
-		first := rune(version[0])
-		if first >= '0' && first <= '9' {
-			return product + "/" + version
-		}
+	if product, version, ok := strings.Cut(model, "/"); ok && product != "" && aiModelVersion(version) {
+		return model + complexitySuffix
 	}
 
 	if separator := strings.LastIndex(model, "/"); separator != -1 {
@@ -859,12 +852,12 @@ func aiModelUserAgentToken(model string, complexity string) string {
 					return ""
 				}
 
-				return parts[i-1] + "/" + strings.Join(parts[i:], "-")
+				return parts[i-1] + "/" + strings.Join(parts[i:], "-") + complexitySuffix
 			}
 
 			if j > 0 {
 				product := part[:j]
-				if strings.EqualFold(product, "v") && i > 0 {
+				if i > 0 && aiModelSeriesPrefix(parts[i-1], product) {
 					product = parts[i-1]
 				}
 
@@ -873,12 +866,84 @@ func aiModelUserAgentToken(model string, complexity string) string {
 					version += "-" + strings.Join(parts[i+1:], "-")
 				}
 
-				return product + "/" + version
+				return product + "/" + version + complexitySuffix
 			}
 		}
 	}
 
+	// For IDs without digits, retain the last component as their version.
+	if len(parts) > 1 {
+		return strings.Join(parts[:len(parts)-1], "-") + "/" + parts[len(parts)-1] + complexitySuffix
+	}
+
 	return ""
+}
+
+// A provider/model ID still needs parsing. A family/version token, including
+// a letter version with an effort suffix, is already normalized.
+func aiModelVersion(version string) bool {
+	if version == "" || strings.Contains(version, "/") {
+		return false
+	}
+
+	if version[0] >= '0' && version[0] <= '9' {
+		return true
+	}
+
+	base, effort, found := strings.Cut(version, "-")
+	if base == "" || strings.ContainsAny(base, "_0123456789") {
+		return false
+	}
+
+	switch strings.ToLower(base) {
+	case "auto", "default", "unknown":
+		return false
+	}
+
+	if !found {
+		return true
+	}
+
+	switch strings.ToLower(effort) {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
+func aiModelSeriesPrefix(family, prefix string) bool {
+	if strings.EqualFold(prefix, "v") {
+		return true
+	}
+
+	if len(prefix) != 1 || len(family) < 2 {
+		return false
+	}
+
+	// In OpenAI-o3 the first word is the provider, not the family.
+	if strings.EqualFold(family, "openai") {
+		return false
+	}
+
+	return strings.EqualFold(prefix, family[:1]) || (strings.EqualFold(family, "hunyuan") && strings.EqualFold(prefix, "t"))
+}
+
+func aiModelComplexitySuffix(model string, complexity string) (string, string) {
+	complexity = strings.Join(strings.Fields(strings.TrimSpace(complexity)), "-")
+
+	complexity = strings.Trim(complexity, "-_/.")
+	if complexity == "" {
+		return model, ""
+	}
+
+	for i := len(model) - 1; i >= 0; i-- {
+		if model[i] == '-' && strings.EqualFold(model[i+1:], complexity) {
+			return model[:i], model[i:]
+		}
+	}
+
+	return model, "-" + complexity
 }
 
 func aiUserAgent(entity string, userAgents map[string]string, fallback string, parser string) string {

@@ -473,3 +473,37 @@ func TestHermesOnlyReadsSessionStores(t *testing.T) {
 	totals := updateTotals(hh)
 	assert.EqualValues(t, 3*105, totals.input)
 }
+
+func TestCopilotOTelMatchesChatWithoutModel(t *testing.T) {
+	path := filepath.Join(updateTestHome(t), "agent-traces.db")
+	db := updateDB(t, path)
+	updateSQL(t, db, `CREATE TABLE spans(span_id TEXT,trace_id TEXT,operation_name TEXT,
+ start_time_ms INTEGER,response_model TEXT);
+ CREATE TABLE span_attributes(span_id TEXT,key TEXT,value TEXT);
+ INSERT INTO spans VALUES ('s1','chat','chat',1800000000000,'deepseek-chat');
+ INSERT INTO span_attributes VALUES ('s1','gen_ai.usage.input_tokens','100'),
+ ('s1','gen_ai.usage.cache_read.input_tokens','20'),('s1','gen_ai.usage.output_tokens','5');`)
+
+	parser := Copilot{}
+	req := copilotRequest{Timestamp: 1800000000000, Message: &copilotMessage{Text: "help"},
+		Usage: json.RawMessage(`{"inputTokens":100,"outputTokens":5}`)}
+	chat, _ := parser.sessionHeartbeats(copilotWorkspaceState{sessions: map[string]*copilotSession{
+		"chat": {SessionID: "chat", Requests: []copilotRequest{req}},
+	}})
+	require.Len(t, chat, 1)
+	additional, err := parser.parseOTelDB(t.Context(), path, chat, make(map[string]bool))
+	require.NoError(t, err)
+	assert.Empty(t, additional)
+
+	// Different usage or a known different model must not be suppressed.
+	chat[0].heartbeat.AIOutputTokens++
+	additional, err = parser.parseOTelDB(t.Context(), path, chat, make(map[string]bool))
+	require.NoError(t, err)
+	require.Len(t, additional, 1)
+
+	chat[0].heartbeat.AIOutputTokens--
+	chat[0].model = "deepseek-chat-plus"
+	additional, err = parser.parseOTelDB(t.Context(), path, chat, make(map[string]bool))
+	require.NoError(t, err)
+	assert.Len(t, additional, 1)
+}

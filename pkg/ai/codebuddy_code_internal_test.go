@@ -13,6 +13,108 @@ import (
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
 )
 
+func TestCodeBuddyCodeModelRequestFallback(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"top-level request", map[string]any{"requestModelId": "example-model-i"}, "example-model-i"},
+		{
+			"provider request", map[string]any{"providerData": map[string]any{"requestModelId": "example-model-i"}},
+			"example-model-i",
+		},
+		{
+			"request key variant", map[string]any{"providerData": map[string]any{"request_model_id": "example-model-i"}},
+			"example-model-i",
+		},
+		{"top-level model wins", map[string]any{"model": "gpt-5", "requestModelId": "example-model-i"}, "gpt-5"},
+		{
+			"provider model wins", map[string]any{"requestModelId": "example-model-i",
+				"providerData": map[string]any{"modelId": "gpt-5"}}, "gpt-5",
+		},
+		{
+			"top-level request wins over provider request", map[string]any{"requestModelId": "example-model-i",
+				"providerData": map[string]any{"requestModelId": "example-model-f"}}, "example-model-i",
+		},
+		{
+			"empty model falls back", map[string]any{"model": " ",
+				"providerData": map[string]any{"requestModelId": "example-model-i"}}, "example-model-i",
+		},
+		{"requested name", map[string]any{"providerData": map[string]any{
+			"requestModelId": "auto", "requestModelName": "kimi-k3",
+		}}, "kimi-k3"},
+		{"automatic selection", map[string]any{"model": "auto", "providerData": map[string]any{
+			"model": "gpt-5", "requestModelId": "auto",
+		}}, "gpt-5"},
+		{"missing model", map[string]any{}, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := codeBuddyCodeModels(t.Context(), []any{tt.value}, "session")
+			assert.Equal(t, tt.want, got[0])
+		})
+	}
+}
+
+func TestCodeBuddyCodeParseRequestModelID(t *testing.T) {
+	_, projectDir, sessionsDir := codeBuddyCodeTestDirs(t)
+	startedAt := time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC)
+
+	transcript := codeBuddyCodeJSONLines(t,
+		map[string]any{
+			"timestamp": startedAt.UnixMilli(), "type": "message", "role": "user", "cwd": projectDir,
+			"content": "Update the file", "providerData": map[string]any{"requestModelId": "example-model-i"},
+		},
+		map[string]any{
+			"timestamp": startedAt.Add(time.Second).UnixMilli(), "type": "message", "role": "assistant",
+			"providerData": map[string]any{
+				"requestModelId": "example-model-i",
+				"usage":          map[string]any{"inputTokens": 12, "outputTokens": 3},
+			},
+		},
+		codeBuddyCodeToolCallRecord(t, "edit", startedAt.Add(2*time.Second), projectDir, "Edit", map[string]any{
+			"file_path": "main.go", "old_string": "old", "new_string": "new\nline",
+		}),
+		codeBuddyCodeToolResult("edit", startedAt.Add(3*time.Second), "completed", map[string]any{
+			"content": "Successfully edited file",
+		}),
+	)
+	codeBuddyCodeWriteTranscript(t, filepath.Join(sessionsDir, "session.jsonl"), transcript, startedAt)
+
+	subagentsDir := filepath.Join(sessionsDir, "session", "subagents")
+	require.NoError(t, os.MkdirAll(subagentsDir, 0o755))
+	subagent := codeBuddyCodeJSONLines(t,
+		map[string]any{
+			"timestamp": startedAt.UnixMilli(), "type": "message", "role": "assistant",
+			"providerData": map[string]any{"requestModelId": "example-model-i"},
+		},
+		codeBuddyCodeToolCallRecord(t, "sub-edit", startedAt.Add(time.Second), projectDir, "Edit", map[string]any{
+			"file_path": "sub.go", "old_string": "old", "new_string": "new\nline",
+		}),
+		codeBuddyCodeToolResult("sub-edit", startedAt.Add(2*time.Second), "completed", map[string]any{
+			"content": "Successfully edited file",
+		}),
+	)
+	codeBuddyCodeWriteTranscript(t, filepath.Join(subagentsDir, "agent.jsonl"), subagent, startedAt)
+
+	got, err := (CodeBuddyCode{After: startedAt.Add(-time.Minute), FallbackUserAgent: "plugin/0.0.1"}).Parse(t.Context())
+	require.NoError(t, err)
+	require.Len(t, got, 5)
+
+	for _, h := range got {
+		assert.Contains(t, h.UserAgent, "example-model/i")
+	}
+
+	assert.Equal(t, len("Update the file"), got[0].AIPromptLength)
+	assert.Equal(t, int64(12), got[1].AIInputTokens)
+	assert.Equal(t, int64(3), got[1].AIOutputTokens)
+	assert.Equal(t, filepath.ToSlash(filepath.Join(projectDir, "main.go")), got[3].Entity)
+	assert.Equal(t, "session/agent", got[4].AISession)
+	assert.Equal(t, filepath.ToSlash(filepath.Join(projectDir, "sub.go")), got[4].Entity)
+}
+
 func TestCodeBuddyCodeParse(t *testing.T) {
 	configDir, projectDir, sessionsDir := codeBuddyCodeTestDirs(t)
 	startedAt := time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC)
@@ -204,7 +306,7 @@ func TestCodeBuddyCodeParseSubagentFileActivityOnly(t *testing.T) {
 	assert.Equal(t, heartbeat.PointerTo(1), got[0].AILineChanges)
 	assert.Zero(t, got[0].AIInputTokens)
 	assert.Zero(t, got[0].AIOutputTokens)
-	assert.Contains(t, got[0].UserAgent, "t/1")
+	assert.Contains(t, got[0].UserAgent, "hunyuan/1")
 }
 
 func TestCodeBuddyCodeInternalPrompts(t *testing.T) {
@@ -213,6 +315,14 @@ func TestCodeBuddyCodeInternalPrompts(t *testing.T) {
 		map[string]any{
 			"timestamp": startedAt.UnixMilli(), "type": "message", "role": "user", "content": "meta",
 			"providerData": map[string]any{"isMeta": true},
+		},
+		map[string]any{
+			"timestamp": startedAt.UnixMilli(), "type": "message", "role": "user", "content": "peer",
+			"providerData": map[string]any{"teammateMessage": map[string]any{"sender": "worker"}},
+		},
+		map[string]any{
+			"timestamp": startedAt.UnixMilli(), "type": "message", "role": "user", "content": "done",
+			"providerData": map[string]any{"backgroundTaskNotification": true},
 		},
 		map[string]any{
 			"timestamp": startedAt.Add(time.Second).UnixMilli(), "type": "message", "role": "user", "content": "skip",
@@ -393,4 +503,46 @@ func codeBuddyCodeJSONLines(t *testing.T, records ...map[string]any) string {
 	}
 
 	return strings.Join(lines, "\n") + "\n"
+}
+
+func TestCodeBuddyModelScopedToSessionAndRequest(t *testing.T) {
+	record := func(session, request, model, requested string) any {
+		return map[string]any{"sessionId": session, "providerData": map[string]any{
+			"conversationRequestId": request, "model": model, "requestModelId": requested,
+		}}
+	}
+	got := codeBuddyCodeModels(t.Context(), []any{
+		record("a", "r1", "", "auto"),
+		record("b", "r1", "kimi-k3", ""),
+		record("a", "r2", "", "example-model-i"),
+		record("a", "r1", "gpt-5", ""),
+		record("a", "r1", "", "auto"),
+		record("a", "r1", "gpt-6", ""),
+		record("a", "r2", "", ""),
+		record("a", "r3", "", ""),
+	}, "session")
+	assert.Equal(t, []string{"gpt-5", "kimi-k3", "example-model-i", "gpt-5", "gpt-5", "gpt-6", "example-model-i", ""}, got)
+}
+
+func TestCodeBuddyPromptUsesActualModelAcrossToolRecords(t *testing.T) {
+	stamp := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	_, cwd, _ := codeBuddyCodeTestDirs(t)
+	call := codeBuddyCodeToolCallRecord(t, "edit", stamp.Add(3*time.Second), cwd, "Edit", map[string]any{
+		"file_path": "foo.go", "old_string": "old", "new_string": "new",
+	})
+	call["providerData"] = map[string]any{"requestModelId": "auto"}
+	values := []any{
+		map[string]any{"timestamp": stamp.UnixMilli(), "type": "message", "role": "user", "content": "fix this"},
+		map[string]any{"type": "reasoning", "providerData": map[string]any{"requestModelId": "auto"}},
+		map[string]any{"type": "message", "timestamp": stamp.Add(time.Second).UnixMilli(), "providerData": map[string]any{
+			"conversationRequestId": "r1", "model": "gpt-5", "usage": map[string]any{"inputTokens": 12},
+		}},
+		call, codeBuddyCodeToolResult("edit", stamp.Add(4*time.Second), "completed", map[string]any{}),
+	}
+	got := (CodeBuddyCode{}).parseTranscript(t.Context(), codeBuddyCodeTranscript{path: "session.jsonl"}, values)
+	require.Len(t, got, 4)
+
+	for _, h := range got {
+		assert.Equal(t, "gpt/5 codebuddy-code", h.UserAgent)
+	}
 }

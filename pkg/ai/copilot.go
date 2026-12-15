@@ -147,6 +147,7 @@ type (
 	}
 
 	copilotTimedHeartbeat struct {
+		model     string
 		timestamp time.Time
 		shutdown  bool
 		legStart  time.Time

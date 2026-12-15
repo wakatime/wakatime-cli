@@ -439,6 +439,7 @@ func (g Copilot) handleCLIAssistantMessage(event copilotCLIEvent, state *copilot
 	}
 
 	state.heartbeats = append(state.heartbeats, copilotTimedHeartbeat{
+		model:     state.model,
 		timestamp: event.Timestamp,
 		heartbeat: g.cliAppHeartbeat(
 			state.sessionEntity,
@@ -590,6 +591,7 @@ func (g Copilot) handleCLIShutdown(event copilotCLIEvent, state *copilotCLIParse
 	hasCodeChanges := data.CodeChanges != nil && len(data.CodeChanges.FilesModified) > 0
 	if hasTokenDelta || hasCodeChanges || len(state.heartbeats) > 0 {
 		state.heartbeats = append(state.heartbeats, copilotTimedHeartbeat{
+			model:     state.model,
 			timestamp: event.Timestamp,
 			shutdown:  true, legStart: legStart,
 			heartbeat: g.cliAppHeartbeat(

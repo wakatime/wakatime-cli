@@ -334,10 +334,10 @@ func (Pi) sessionVersion(version string, logLine piLogLine) string {
 		return logLine.ModelID
 	case logLine.Message != nil && logLine.Message.Model != "":
 		return logLine.Message.Model
-	case logLine.Type == "model_change" && logLine.Provider != "":
-		return logLine.Provider
-	case logLine.Message != nil && logLine.Message.Provider != "":
-		return logLine.Message.Provider
+	case logLine.Type == "model_change":
+		// A provider-only switch clears the previous model. A provider name
+		// such as amazon-bedrock isn't itself a model ID.
+		return ""
 	default:
 		return version
 	}
