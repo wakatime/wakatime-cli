@@ -172,8 +172,8 @@ func (g CodeBuddyCode) parseTranscript(
 	}
 
 	pendingTools := make(map[string]codeBuddyCodeToolCall)
-	model := ""
-	cwd := ""
+	models := codeBuddyCodeModels(ctx, values, defaultSessionID)
+	directories := make(map[string]string)
 
 	var heartbeats Heartbeats
 
@@ -185,26 +185,16 @@ func (g CodeBuddyCode) parseTranscript(
 		event := genericAIEventFromValue(value)
 		event.sessionID = codeBuddyCodeSessionID(value, defaultSessionID)
 		event.cwd = codeBuddyCodeTopLevelString(value, "cwd")
-		event.model = codeBuddyCodeModel(value)
+		event.model = models[i]
 
 		if event.cwd == "" {
-			event.cwd = cwd
+			event.cwd = directories[event.sessionID]
 		} else {
-			cwd = event.cwd
+			directories[event.sessionID] = event.cwd
 		}
 
-		if event.model != "" {
-			model = event.model
-		} else {
-			event.model = model
-		}
-
-		if event.prompt != "" {
-			if !codeBuddyCodeIsExternalPrompt(value) {
-				event.prompt = ""
-			} else if nextModel := codeBuddyCodeFollowingModel(values, i); nextModel != "" {
-				event.model = nextModel
-			}
+		if event.prompt != "" && !codeBuddyCodeIsExternalPrompt(value) {
+			event.prompt = ""
 		}
 
 		codeBuddyCodeNormalizeUsage(value, &event)
@@ -342,20 +332,6 @@ func codeBuddyCodeNormalizeUsage(value any, event *genericAIEvent) {
 	event.input = max(rawInput-event.cachedInput, 0)
 }
 
-func codeBuddyCodeFollowingModel(values []any, promptIndex int) string {
-	for i := promptIndex + 1; i < len(values); i++ {
-		if genericAIPrompt(values[i]) != "" && codeBuddyCodeIsExternalPrompt(values[i]) {
-			return ""
-		}
-
-		if model := codeBuddyCodeModel(values[i]); model != "" {
-			return model
-		}
-	}
-
-	return ""
-}
-
 func codeBuddyCodeIsExternalPrompt(value any) bool {
 	role := strings.ToLower(codeBuddyCodeTopLevelString(value, "role"))
 	if role != "user" && role != "human" && role != "user_message" {
@@ -363,6 +339,11 @@ func codeBuddyCodeIsExternalPrompt(value any) bool {
 	}
 
 	providerData := codeBuddyCodeTopLevelObject(value, "providerData")
+	if peer := codeBuddyCodeTopLevelValue(providerData, "teammateMessage"); (peer != false && !genericAIEmpty(peer)) ||
+		genericAIBool(codeBuddyCodeTopLevelValue(providerData, "backgroundTaskNotification")) {
+		return false
+	}
+
 	if startsNewRequest, ok := codeBuddyCodeBoolField(providerData, "startsNewUserRequest"); ok {
 		return startsNewRequest
 	}
@@ -589,26 +570,89 @@ func codeBuddyCodeSessionID(value any, fallback string) string {
 	return fallback
 }
 
-func codeBuddyCodeModel(value any) string {
-	for _, key := range genericAIModelKeys() {
-		if model := codeBuddyCodeTopLevelString(value, key); model != "" {
+func codeBuddyModelField(value any, keys ...string) string {
+	for _, key := range keys {
+		model := codeBuddyCodeTopLevelString(value, key)
+		switch strings.ToLower(model) {
+		case "", "auto", "unknown", "default":
+			continue
+		default:
 			return model
 		}
 	}
 
-	providerData := codeBuddyCodeTopLevelObject(value, "providerData")
-	for _, key := range genericAIModelKeys() {
-		if model := codeBuddyCodeTopLevelString(providerData, key); model != "" {
-			return model
+	return ""
+}
+
+// CodeBuddy can interleave sessions and split a response across reasoning,
+// text and tool records. Resolve the whole turn before emitting its prompt.
+func codeBuddyCodeModels(ctx context.Context, values []any, fallback string) []string {
+	type turn struct {
+		first, actual, requested string
+		anonymous                bool
+	}
+
+	type request struct{ session, id string }
+
+	byRequest := make(map[request]*turn)
+	current := make(map[string]*turn)
+	turns := make([]*turn, len(values))
+	models := make([]string, len(values))
+
+	for i, value := range values {
+		if ctx.Err() != nil {
+			return models
+		}
+
+		sid := codeBuddyCodeSessionID(value, fallback)
+		data := codeBuddyCodeTopLevelObject(value, "providerData")
+		id := firstNonEmptyString(codeBuddyCodeObjectString(data, "conversationRequestId"),
+			codeBuddyCodeObjectString(data, "rootRequestId"))
+
+		t := current[sid]
+		if id != "" {
+			key := request{sid, id}
+			switch {
+			case byRequest[key] != nil:
+				t = byRequest[key]
+			case t != nil && t.anonymous && !codeBuddyCodeIsExternalPrompt(value):
+				// Some transcripts first supply an ID on the reply.
+				t.anonymous = false
+				byRequest[key] = t
+			default:
+				t = &turn{}
+				byRequest[key] = t
+			}
+		} else if t == nil || codeBuddyCodeIsExternalPrompt(value) {
+			t = &turn{anonymous: true}
+		}
+
+		current[sid], turns[i] = t, t
+
+		model := codeBuddyModelField(value, genericAIModelKeys()...)
+		if model == "" {
+			model = codeBuddyModelField(data, genericAIModelKeys()...)
+		}
+
+		if model != "" {
+			t.first = firstNonEmptyString(t.first, model)
+			t.actual = model
+		} else if t.actual == "" && t.requested == "" {
+			t.requested = firstNonEmptyString(codeBuddyModelField(value, "requestModelId"),
+				codeBuddyModelField(data, "requestModelId", "requestModelName"),
+				codeBuddyModelField(value, "requestModelName"))
+		}
+
+		models[i] = t.actual
+	}
+
+	for i, t := range turns {
+		if models[i] == "" {
+			models[i] = firstNonEmptyString(t.first, t.requested)
 		}
 	}
 
-	// The requested ID is a fallback when no model field is available.
-	if model := codeBuddyCodeTopLevelString(value, "requestModelId"); model != "" {
-		return model
-	}
-
-	return codeBuddyCodeTopLevelString(providerData, "requestModelId")
+	return models
 }
 
 func codeBuddyCodeTopLevelObject(value any, key string) map[string]any {
@@ -629,6 +673,10 @@ func codeBuddyCodeTopLevelValue(value any, key string) any {
 	object, ok := value.(map[string]any)
 	if !ok {
 		return nil
+	}
+
+	if child, ok := object[key]; ok {
+		return genericAIDecodedValue(child)
 	}
 
 	wanted := genericAIKey(key)

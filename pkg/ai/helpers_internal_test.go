@@ -41,16 +41,24 @@ func TestAIModelUserAgentTokenFamilyAndVersion(t *testing.T) {
 		{"formatted letter version with suffix", "example-model/i-high", "", "example-model/i-high"},
 		{"letter version with complexity", "example-model-i", "high", "example-model/i-high"},
 		{"existing complexity", "example-model-i-HIGH", "high", "example-model/i-HIGH"},
+		{"provider with auto selection", "vendor/auto", "", ""},
 		{"single unversioned token", "auto", "", ""},
 		{"existing GPT format", "gpt-5.2", "high", "gpt/5.2-high"},
 		{"existing Claude format", "claude-opus-4.1", "medium", "opus/4.1-medium"},
 		{"existing provider model", "openai/o3-mini", "", "o/3-mini"},
+		{"provider with hyphen", "openai-o3-mini", "", "o/3-mini"},
+		{"provider with whitespace", "OpenAI o3-mini", "", "o/3-mini"},
+		{"hunyuan series", "hunyuan-t1", "", "hunyuan/1"},
+		{"word version with effort", "deepseek-chat", "high", "deepseek/chat-high"},
+		{"short family with effort", "foo-i", "high", "foo/i-high"},
 		{"existing version prefix", "atlas-v3", "", "atlas/3"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, aiModelUserAgentToken(tt.model, tt.complexity))
+			got := aiModelUserAgentToken(tt.model, tt.complexity)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, aiModelUserAgentToken(got, ""))
 		})
 	}
 }

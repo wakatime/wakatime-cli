@@ -2458,9 +2458,9 @@ func TestPiAmpAndGooseAdditionalBranches(t *testing.T) {
 		return piSessionState{cwd: cwd, id: id}
 	}())
 	assert.Equal(t, "model", Pi{}.sessionVersion("", piLogLine{Type: "model_change", ModelID: "model"}))
-	assert.Equal(t, "provider", Pi{}.sessionVersion("", piLogLine{Type: "model_change", Provider: "provider"}))
-	assert.Equal(t, "message-provider", Pi{}.sessionVersion("", piLogLine{
-		Message: &piMessage{Provider: "message-provider"},
+	assert.Empty(t, Pi{}.sessionVersion("gpt-5", piLogLine{Type: "model_change", Provider: "amazon-bedrock"}))
+	assert.Equal(t, "gpt-5", Pi{}.sessionVersion("gpt-5", piLogLine{
+		Message: &piMessage{Provider: "azure-openai"},
 	}))
 	assert.Nil(t, Pi{}.getHeartbeats(time.Now(), "Pi session", "session", "", "", nil, "", piLogLine{}, &piParseState{}))
 	assert.Nil(t, Pi{}.toolResultHeartbeat(

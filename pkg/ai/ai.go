@@ -830,17 +830,8 @@ func aiModelUserAgentToken(model string, complexity string) string {
 	// Keep the effort separate so it cannot be mistaken for the model version.
 	model, complexitySuffix := aiModelComplexitySuffix(model, complexity)
 
-	if product, version, found := strings.Cut(model, "/"); found && product != "" && version != "" {
-		first := rune(version[0])
-		if first >= '0' && first <= '9' {
-			return product + "/" + version + complexitySuffix
-		}
-
-		if !strings.ContainsAny(version, "/0123456789") &&
-			(!strings.ContainsAny(version, "-_") ||
-				(len(version) > 1 && (version[1] == '-' || version[1] == '_') && strings.ContainsAny(product, "-_"))) {
-			return product + "/" + version + complexitySuffix
-		}
+	if product, version, ok := strings.Cut(model, "/"); ok && product != "" && aiModelVersion(version) {
+		return model + complexitySuffix
 	}
 
 	if separator := strings.LastIndex(model, "/"); separator != -1 {
@@ -866,11 +857,7 @@ func aiModelUserAgentToken(model string, complexity string) string {
 
 			if j > 0 {
 				product := part[:j]
-				if strings.EqualFold(product, "v") && i > 0 {
-					product = parts[i-1]
-				} else if i > 0 && len(product) == 1 && len(parts[i-1]) > 1 &&
-					strings.EqualFold(product, parts[i-1][:1]) {
-					// A one-letter series prefix should not replace the family name.
+				if i > 0 && aiModelSeriesPrefix(parts[i-1], product) {
 					product = parts[i-1]
 				}
 
@@ -890,6 +877,56 @@ func aiModelUserAgentToken(model string, complexity string) string {
 	}
 
 	return ""
+}
+
+// A provider/model ID still needs parsing. A family/version token, including
+// a letter version with an effort suffix, is already normalized.
+func aiModelVersion(version string) bool {
+	if version == "" || strings.Contains(version, "/") {
+		return false
+	}
+
+	if version[0] >= '0' && version[0] <= '9' {
+		return true
+	}
+
+	base, effort, found := strings.Cut(version, "-")
+	if base == "" || strings.ContainsAny(base, "_0123456789") {
+		return false
+	}
+
+	switch strings.ToLower(base) {
+	case "auto", "default", "unknown":
+		return false
+	}
+
+	if !found {
+		return true
+	}
+
+	switch strings.ToLower(effort) {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
+func aiModelSeriesPrefix(family, prefix string) bool {
+	if strings.EqualFold(prefix, "v") {
+		return true
+	}
+
+	if len(prefix) != 1 || len(family) < 2 {
+		return false
+	}
+
+	// In OpenAI-o3 the first word is the provider, not the family.
+	if strings.EqualFold(family, "openai") {
+		return false
+	}
+
+	return strings.EqualFold(prefix, family[:1]) || (strings.EqualFold(family, "hunyuan") && strings.EqualFold(prefix, "t"))
 }
 
 func aiModelComplexitySuffix(model string, complexity string) (string, string) {
