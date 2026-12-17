@@ -149,6 +149,26 @@ func TestGenericAITranscriptPathsFiltersAndDeduplicates(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(nested, "session.JSONL")}, got)
 }
 
+func TestGenericAITranscriptDiscoveryWithOldSession(t *testing.T) {
+	root := t.TempDir()
+	global := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+	old := global.Add(-24 * time.Hour)
+	state := &parserCheckpoint{global: global, Sessions: map[string]*sessionCheckpoint{"slow": {Cutoff: old}}}
+	config := ParserConfig{After: state.discoveryAfter(), checkpoint: state}
+
+	for name, modified := range map[string]time.Time{"archived.jsonl": old.Add(time.Hour), "slow.jsonl": global} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		require.NoError(t, os.Chtimes(path, modified, modified))
+	}
+
+	provider := genericAIProvider{parser: Kiro{}, config: config, roots: []string{root}, extensions: stringSet(".jsonl")}
+	got, err := provider.transcriptPaths()
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(root, "slow.jsonl")}, got)
+	assert.Equal(t, checkpointReadAfter(old), config.sessionAfter("slow"))
+}
+
 func TestGenericAIJSONLinesCanceled(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))

@@ -121,6 +121,13 @@ func parseGenericAIProvider(ctx context.Context, provider genericAIProvider) (He
 }
 
 func (g genericAIProvider) transcriptPaths() ([]string, error) {
+	// Discover files by modification time. Once a file is opened, its session
+	// cutoff still controls which events to emit, including late appends.
+	after := g.config.After
+	if g.config.checkpoint != nil {
+		after = checkpointReadAfter(g.config.checkpoint.global)
+	}
+
 	seen := make(map[string]bool)
 
 	var paths []string
@@ -140,7 +147,7 @@ func (g genericAIProvider) transcriptPaths() ([]string, error) {
 		}
 
 		if !info.IsDir() {
-			if g.accepts(root) && timestampAtOrAfterCutoff(info.ModTime(), g.config.After) {
+			if g.accepts(root) && timestampAtOrAfterCutoff(info.ModTime(), after) {
 				paths = append(paths, root)
 			}
 
@@ -157,7 +164,7 @@ func (g genericAIProvider) transcriptPaths() ([]string, error) {
 			}
 
 			info, err := entry.Info()
-			if err != nil || !timestampAtOrAfterCutoff(info.ModTime(), g.config.After) {
+			if err != nil || !timestampAtOrAfterCutoff(info.ModTime(), after) {
 				return nil
 			}
 
