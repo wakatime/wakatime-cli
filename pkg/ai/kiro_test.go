@@ -21,6 +21,8 @@ func TestKiroParse(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
 
 	root := kiroStorageRoot(t, home)
 	createKiroSession(t, root)
@@ -82,6 +84,8 @@ func TestKiroParse_NoStorage(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
 
 	got, err := ai.Kiro{After: time.Now()}.Parse(context.Background())
 	require.NoError(t, err)
