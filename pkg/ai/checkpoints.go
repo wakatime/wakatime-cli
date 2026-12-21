@@ -32,9 +32,10 @@ type syncCheckpoints struct {
 }
 
 type parserCheckpoint struct {
-	Cutoff   time.Time                     `json:"cutoff"`
-	Sessions map[string]*sessionCheckpoint `json:"sessions"`
-	Sources  map[string]checkpointSource   `json:"sources,omitempty"`
+	KiroRoots map[string]string             `json:"kiro_roots,omitempty"`
+	Cutoff    time.Time                     `json:"cutoff"`
+	Sessions  map[string]*sessionCheckpoint `json:"sessions"`
+	Sources   map[string]checkpointSource   `json:"sources,omitempty"`
 	// global is this run's global cutoff (ai_logs_last_parsed_at). It is the
 	// cutoff a session gets the first time it is seen, and is never persisted.
 	global time.Time
@@ -43,7 +44,7 @@ type parserCheckpoint struct {
 // clone deep-copies p so callers can roll back to it after a failed parser
 // run without paying for a JSON marshal/unmarshal round-trip on every run.
 func (p *parserCheckpoint) clone() *parserCheckpoint {
-	clone := &parserCheckpoint{Cutoff: p.Cutoff, global: p.global}
+	clone := &parserCheckpoint{KiroRoots: maps.Clone(p.KiroRoots), Cutoff: p.Cutoff, global: p.global}
 
 	if p.Sessions != nil {
 		clone.Sessions = make(map[string]*sessionCheckpoint, len(p.Sessions))

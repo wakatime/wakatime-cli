@@ -2,7 +2,9 @@ package ai
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -120,12 +122,28 @@ func (g Kiro) Parse(ctx context.Context) (Heartbeats, error) {
 }
 
 func (g Kiro) parseLegacyRoot(root string) (Heartbeats, error) {
-	sessions, prompts, err := kiroSessions(root)
+	// Session files and execution logs reference each other. Invalidate both
+	// together, including when a previously missing session arrives late.
+	state := ParserConfig(g).checkpoint
+
+	digest := ""
+	if state != nil {
+		digest = kiroRootDigest(root)
+		if digest != "" && state.KiroRoots[root] == digest {
+			return nil, nil
+		}
+
+		delete(state.KiroRoots, root)
+	}
+
+	cacheable := digest != ""
+
+	sessions, prompts, err := kiroSessions(root, &cacheable)
 	if err != nil {
 		return nil, err
 	}
 
-	executions, err := kiroExecutions(root)
+	executions, err := kiroExecutions(root, &cacheable)
 	if err != nil {
 		return nil, err
 	}
@@ -152,10 +170,53 @@ func (g Kiro) parseLegacyRoot(root string) (Heartbeats, error) {
 		heartbeats = append(heartbeats, g.actionHeartbeats(execution, session)...)
 	}
 
+	if cacheable {
+		if state.KiroRoots == nil {
+			state.KiroRoots = make(map[string]string)
+		}
+
+		state.KiroRoots[root] = digest
+	}
+
 	return heartbeats, nil
 }
 
-func kiroSessions(root string) (map[string]kiroSessionInfo, map[string]kiroPrompt, error) {
+// WalkDir has deterministic ordering. Snapshot before parsing so concurrent
+// changes invalidate the cache on the next sync. Fall back to a full scan
+// if any metadata is inaccessible.
+func kiroRootDigest(root string) string {
+	hash := sha256.New()
+
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() {
+			if kiroPathDepth(root, path) >= 3 {
+				return filepath.SkipDir
+			}
+
+			return nil
+		}
+
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+
+		_, _ = fmt.Fprintf(hash, "%q %d %d\n", path, info.Size(), info.ModTime().UnixNano())
+
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+func kiroSessions(root string, cacheable *bool) (map[string]kiroSessionInfo, map[string]kiroPrompt, error) {
 	sessionPaths, err := filepath.Glob(filepath.Join(root, "workspace-sessions", "*", "*.json"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed globbing kiro sessions: %s", err)
@@ -171,6 +232,9 @@ func kiroSessions(root string) (map[string]kiroSessionInfo, map[string]kiroPromp
 
 		var session kiroSession
 		if err := kiroReadJSON(root, sessionPath, &session); err != nil {
+			if errors.As(err, new(*os.PathError)) {
+				*cacheable = false
+			}
 			continue
 		}
 
@@ -208,11 +272,12 @@ func kiroSessions(root string) (map[string]kiroSessionInfo, map[string]kiroPromp
 	return sessions, prompts, nil
 }
 
-func kiroExecutions(root string) ([]kiroExecution, error) {
+func kiroExecutions(root string, cacheable *bool) ([]kiroExecution, error) {
 	var executions []kiroExecution
 
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
+			*cacheable = false
 			return nil
 		}
 
@@ -234,6 +299,9 @@ func kiroExecutions(root string) ([]kiroExecution, error) {
 
 		var execution kiroExecution
 		if err := kiroReadJSON(root, path, &execution); err != nil {
+			if errors.As(err, new(*os.PathError)) {
+				*cacheable = false
+			}
 			return nil
 		}
 
