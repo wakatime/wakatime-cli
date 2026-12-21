@@ -177,6 +177,7 @@ func (g Kiro) parseLegacyRoot(root string) (Heartbeats, error) {
 
 		state.KiroRoots[root] = digest
 	}
+
 	return heartbeats, nil
 }
 
