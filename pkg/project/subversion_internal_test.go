@@ -68,6 +68,24 @@ func TestSubversionDetectWithInjectedCommands(t *testing.T) {
 	}, result)
 }
 
+func TestSubversionDetect_NoWorkingCopySkipsCommands(t *testing.T) {
+	commands := svnCommands{
+		version: func(string) error {
+			t.Error("svn must not be started outside of a working copy")
+
+			return nil
+		},
+	}
+
+	entity := filepath.Join(t.TempDir(), "main.go")
+	require.NoError(t, os.WriteFile(entity, []byte("package main\n"), 0600))
+
+	_, detected, err := (Subversion{Filepath: entity}).detect(t.Context(), commands)
+
+	require.NoError(t, err)
+	assert.False(t, detected)
+}
+
 func TestSubversionDetectInfoError(t *testing.T) {
 	commands := svnCommands{
 		version:         func(string) error { return nil },

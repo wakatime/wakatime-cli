@@ -31,11 +31,6 @@ func (s Subversion) Detect(ctx context.Context) (Result, bool, error) {
 }
 
 func (s Subversion) detect(ctx context.Context, commands svnCommands) (Result, bool, error) {
-	binary, ok := findSvnBinary(commands)
-	if !ok {
-		return Result{}, false, nil
-	}
-
 	var fp string
 
 	// Take only the directory
@@ -46,6 +41,12 @@ func (s Subversion) detect(ctx context.Context, commands svnCommands) (Result, b
 	// Find for .svn/wc.db file
 	svnConfigFile, found := FindFileOrDirectory(ctx, fp, filepath.Join(".svn", "wc.db"))
 	if !found {
+		return Result{}, false, nil
+	}
+
+	// Look for the binary last, because it starts an external process
+	binary, ok := findSvnBinary(commands)
+	if !ok {
 		return Result{}, false, nil
 	}
 

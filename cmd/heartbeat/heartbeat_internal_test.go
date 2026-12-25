@@ -189,3 +189,34 @@ func internalAppHeartbeat() heartbeatpkg.Heartbeat {
 		UserAgent:  "plugin/0.0.1",
 	}
 }
+
+func TestRenderUserAgents(t *testing.T) {
+	plugins := []string{"vscode/1.0.0", "claude/1.0.0", "vscode/1.0.0", ""}
+
+	hh := make([]heartbeatpkg.Heartbeat, len(plugins))
+	want := make([]string, len(plugins))
+
+	for i, plugin := range plugins {
+		hh[i].UserAgent = plugin
+		want[i] = heartbeatpkg.UserAgent(t.Context(), plugin)
+	}
+
+	got := renderUserAgents(t.Context(), hh)
+
+	require.Len(t, got, len(plugins))
+
+	for i := range got {
+		assert.Equal(t, want[i], got[i].UserAgent)
+	}
+}
+
+func BenchmarkRenderUserAgents(b *testing.B) {
+	for b.Loop() {
+		hh := make([]heartbeatpkg.Heartbeat, 100)
+		for i := range hh {
+			hh[i].UserAgent = "claude/1.0.0"
+		}
+
+		renderUserAgents(b.Context(), hh)
+	}
+}

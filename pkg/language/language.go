@@ -17,6 +17,18 @@ import (
 type Config struct {
 	// GuessLanguage enables detecting lexer language from file contents.
 	GuessLanguage bool
+	// Cache is optional and shares detected languages between heartbeats.
+	Cache Cache
+}
+
+// Cache keeps the languages already detected for a file. Detection reads the file
+// and its folder, and many heartbeats usually belong to the same file. It should
+// not outlive a single run and is not safe for concurrent use.
+type Cache map[cacheKey]heartbeat.Language
+
+type cacheKey struct {
+	filepath      string
+	guessLanguage bool
 }
 
 // WithDetection initializes and returns a heartbeat handle option, which
@@ -39,7 +51,7 @@ func WithDetection(config Config) heartbeat.HandleOption {
 					filepath = h.LocalFile
 				}
 
-				language, err := Detect(ctx, filepath, config.GuessLanguage)
+				language, err := config.Cache.detect(ctx, filepath, config.GuessLanguage)
 				if err != nil && hh[n].LanguageAlternate != "" {
 					hh[n].Language = heartbeat.PointerTo(hh[n].LanguageAlternate)
 
@@ -58,6 +70,26 @@ func WithDetection(config Config) heartbeat.HandleOption {
 			return next(ctx, hh)
 		}
 	}
+}
+
+// detect returns the cached language of a file or detects it. Errors are not
+// cached. A nil cache always detects.
+func (c Cache) detect(ctx context.Context, fp string, guessLanguage bool) (heartbeat.Language, error) {
+	key := cacheKey{filepath: fp, guessLanguage: guessLanguage}
+	if language, ok := c[key]; ok {
+		return language, nil
+	}
+
+	language, err := Detect(ctx, fp, guessLanguage)
+	if err != nil {
+		return language, err
+	}
+
+	if c != nil {
+		c[key] = language
+	}
+
+	return language, nil
 }
 
 // Detect detects the language of a specific file. If guessLanguage is true,

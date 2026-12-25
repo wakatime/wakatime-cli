@@ -195,9 +195,21 @@ func BuildHeartbeats(ctx context.Context, plugin string, heartbeatParams params.
 	return heartbeats
 }
 
+// renderUserAgents renders every distinct user agent only once, because rendering
+// starts an external process to look up the operating system version.
 func renderUserAgents(ctx context.Context, heartbeats []heartbeat.Heartbeat) []heartbeat.Heartbeat {
+	rendered := make(map[string]string)
+
 	for i := range heartbeats {
-		heartbeats[i].UserAgent = heartbeat.UserAgent(ctx, heartbeats[i].UserAgent)
+		plugin := heartbeats[i].UserAgent
+
+		userAgent, ok := rendered[plugin]
+		if !ok {
+			userAgent = heartbeat.UserAgent(ctx, plugin)
+			rendered[plugin] = userAgent
+		}
+
+		heartbeats[i].UserAgent = userAgent
 	}
 
 	return heartbeats
