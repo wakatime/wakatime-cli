@@ -265,7 +265,15 @@ func (g Gemini) antigravityTranscriptPaths(home string) ([]antigravityTranscript
 				return walkErr
 			}
 
-			if entry.IsDir() || entry.Name() != "transcript.jsonl" {
+			if entry.IsDir() {
+				if antigravitySkipDir(path) {
+					return filepath.SkipDir
+				}
+
+				return nil
+			}
+
+			if entry.Name() != "transcript.jsonl" {
 				return nil
 			}
 
@@ -301,6 +309,20 @@ func (g Gemini) antigravityTranscriptPaths(home string) ([]antigravityTranscript
 	}
 
 	return transcripts, nil
+}
+
+// antigravitySkipDir reports whether a folder can't contain transcripts. They are
+// stored directly in .system_generated/logs, next to folders which can hold
+// thousands of generated step folders.
+func antigravitySkipDir(path string) bool {
+	const generatedDir = ".system_generated"
+
+	parent := filepath.Dir(path)
+	if filepath.Base(parent) == generatedDir {
+		return filepath.Base(path) != "logs"
+	}
+
+	return filepath.Base(parent) == "logs" && filepath.Base(filepath.Dir(parent)) == generatedDir
 }
 
 func (g Gemini) parseAntigravityTranscript(
