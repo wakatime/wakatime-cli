@@ -77,19 +77,27 @@ func WithFileStatsDetection() Preprocessor {
 }
 
 // WithLanguageDetection returns a Preprocessor that applies language detection to heartbeats.
+// The language of each file is detected once per Preprocessor.
 func WithLanguageDetection() Preprocessor {
+	cache := make(language.Cache)
+
 	return func(params params.Params) heartbeat.HandleOption {
 		return language.WithDetection(language.Config{
 			GuessLanguage: params.Heartbeat.GuessLanguage,
+			Cache:         cache,
 		})
 	}
 }
 
 // WithDependencyDetection returns a Preprocessor that applies dependency detection to heartbeats.
+// The dependencies of each file are detected once per Preprocessor.
 func WithDependencyDetection() Preprocessor {
+	cache := make(deps.Cache)
+
 	return func(params params.Params) heartbeat.HandleOption {
 		return deps.WithDetection(deps.Config{
 			FilePatterns: params.Heartbeat.Sanitize.HideFileNames,
+			Cache:        cache,
 		})
 	}
 }

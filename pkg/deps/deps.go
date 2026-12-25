@@ -23,6 +23,18 @@ type Config struct {
 	// FilePatterns will be matched against a file entities name and if matching, will skip
 	// dependency scanning.
 	FilePatterns []regex.Regex
+	// Cache is optional and shares detected dependencies between heartbeats.
+	Cache Cache
+}
+
+// Cache keeps the dependencies already detected for a file. Tokenizing a file is
+// expensive and many heartbeats usually belong to the same file. It should not
+// outlive a single run and is not safe for concurrent use.
+type Cache map[cacheKey][]string
+
+type cacheKey struct {
+	filepath string
+	language heartbeat.Language
 }
 
 // DependencyParser is a dependency parser for a programming language.
@@ -73,7 +85,7 @@ func WithDetection(c Config) heartbeat.HandleOption {
 					logger.Debugf("error parsing language of string %q", *h.Language)
 				}
 
-				dependencies, err := Detect(ctx, filepath, language)
+				dependencies, err := c.Cache.detect(ctx, filepath, language)
 				if err != nil {
 					logger.Debugf("error detecting dependencies: %s", err)
 					continue
@@ -85,6 +97,26 @@ func WithDetection(c Config) heartbeat.HandleOption {
 			return next(ctx, hh)
 		}
 	}
+}
+
+// detect returns the cached dependencies of a file or detects them. Errors are
+// not cached. A nil cache always detects.
+func (c Cache) detect(ctx context.Context, filepath string, language heartbeat.Language) ([]string, error) {
+	key := cacheKey{filepath: filepath, language: language}
+	if dependencies, ok := c[key]; ok {
+		return dependencies, nil
+	}
+
+	dependencies, err := Detect(ctx, filepath, language)
+	if err != nil {
+		return nil, err
+	}
+
+	if c != nil {
+		c[key] = dependencies
+	}
+
+	return dependencies, nil
 }
 
 // Detect parses the dependencies from a heartbeat file of a specific language.
