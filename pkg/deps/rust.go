@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -36,6 +37,12 @@ func (p *ParserRust) Parse(ctx context.Context, filepath string) ([]string, erro
 	head, err := file.ReadHead(ctx, filepath, 0)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read: %s", err)
+	}
+
+	// Only extern crate declarations are collected, so skip the slow lexer when
+	// the file can't contain any.
+	if !bytes.Contains(head, []byte("extern")) {
+		return []string{}, nil
 	}
 
 	p.init()
