@@ -1,6 +1,7 @@
 package deps
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -53,6 +54,12 @@ func (p *ParserJSON) Parse(ctx context.Context, filepath string) ([]string, erro
 
 	// detect dependencies via filename
 	p.processFilename(filepath)
+
+	// Only the dependencies and devDependencies sections are collected, so skip the
+	// slow lexer when the file can't contain any.
+	if !bytes.Contains(head, []byte("ependencies")) {
+		return p.Output, nil
+	}
 
 	l := lexers.Get(heartbeat.LanguageJSON.String())
 	if l == nil {
