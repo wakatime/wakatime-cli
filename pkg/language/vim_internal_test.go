@@ -55,6 +55,21 @@ func TestDetectVimModeline(t *testing.T) {
 	}
 }
 
+func TestDetectVimModeline_NotFound(t *testing.T) {
+	tests := map[string]string{
+		"no option":          "/* vim: tw=60 ts=2: */",
+		"option but no vim":  "left=python",
+		"unsupported option": "/* vim: lang=python */",
+	}
+
+	for name, text := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, _, ok := detectVimModeline(text)
+			assert.False(t, ok)
+		})
+	}
+}
+
 func TestParseVim(t *testing.T) {
 	tests := map[string]heartbeat.Language{
 		"a65":         heartbeat.LanguageAssembly,

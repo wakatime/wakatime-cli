@@ -2,6 +2,7 @@ package language
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
@@ -14,6 +15,13 @@ var modelineRegex = regexp.MustCompile(`(?m)(?:vi|vim|ex)(?:[<=>]?\d*)?:.*(?:ft|
 
 // detectVimModeline tries to detect the language from the vim modeline.
 func detectVimModeline(text string) (heartbeat.Language, float32, bool) {
+	// The regex is slow on large files, so run it only when a language option is set.
+	if !slices.ContainsFunc([]string{"ft=", "filetype=", "syn=", "syntax="}, func(option string) bool {
+		return strings.Contains(text, option)
+	}) {
+		return heartbeat.LanguageUnknown, 0, false
+	}
+
 	matches := modelineRegex.FindStringSubmatch(text)
 
 	if matches == nil || len(matches) != 2 {
