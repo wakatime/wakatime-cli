@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/wakatime/wakatime-cli/pkg/filter"
@@ -199,6 +200,147 @@ func TestFilter_ErrNonExistingProjectFile(t *testing.T) {
 	})
 
 	assert.EqualError(t, err, "filter file: skipping because missing .wakatime-project file in parent path")
+}
+
+func TestFilter_NonFileEntity_ErrNonExistingProjectFile(t *testing.T) {
+	h := testAIAppHeartbeat(t.TempDir())
+
+	err := filter.Filter(t.Context(), h, filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+
+	assert.EqualError(t, err, "filter project folder: skipping because missing .wakatime-project file in parent path")
+}
+
+func TestFilter_NonFileEntity_ExistingProjectFile(t *testing.T) {
+	projectFolder := t.TempDir()
+
+	f, err := os.Create(filepath.Join(projectFolder, ".wakatime-project"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	subFolder := filepath.Join(projectFolder, "sub", "folder")
+	require.NoError(t, os.MkdirAll(subFolder, 0o755))
+
+	h := testAIAppHeartbeat(subFolder)
+
+	err = filter.Filter(t.Context(), h, filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+	require.NoError(t, err)
+}
+
+func TestFilter_NonFileEntity_RelativeProjectFolder(t *testing.T) {
+	tests := map[string]string{
+		"current directory": ".",
+		"subdirectory":      "sub",
+	}
+
+	for name, projectFolder := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".wakatime-project"), []byte{}, 0o644))
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
+
+			t.Chdir(dir)
+
+			err := filter.Filter(t.Context(), testAIAppHeartbeat(projectFolder), filter.Config{
+				IncludeOnlyWithProjectFile: true,
+			})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestFilter_NonFileEntity_RelativeProjectFolder_ErrNonExistingProjectFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	err := filter.Filter(t.Context(), testAIAppHeartbeat("."), filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+
+	assert.EqualError(t, err, "filter project folder: skipping because missing .wakatime-project file in parent path")
+}
+
+func TestFilter_NonFileEntity_ErrUnresolvableProjectFolder(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("removing the current working directory is only supported on linux")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	// Removing the working directory makes resolving a relative path fail.
+	require.NoError(t, os.Remove(dir))
+
+	err := filter.Filter(t.Context(), testAIAppHeartbeat("."), filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `filter project folder: skipping because failed to resolve project folder "."`)
+}
+
+func TestFilter_NonFileEntity_IncludeOnlyWithProjectFileDisabled(t *testing.T) {
+	h := testAIAppHeartbeat(t.TempDir())
+
+	err := filter.Filter(t.Context(), h, filter.Config{})
+	require.NoError(t, err)
+}
+
+func TestFilter_NonFileEntity_WithoutProjectFolder(t *testing.T) {
+	h := testAIAppHeartbeat("")
+
+	err := filter.Filter(t.Context(), h, filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+	require.NoError(t, err)
+}
+
+func TestWithFiltering_SkipsNonFileEntityWithoutProjectFile(t *testing.T) {
+	projectFolder := t.TempDir()
+
+	f, err := os.Create(filepath.Join(projectFolder, ".wakatime-project"))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	tracked := testAIAppHeartbeat(projectFolder)
+	untracked := testAIAppHeartbeat(t.TempDir())
+	untracked.Time++
+
+	opt := filter.WithFiltering(filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+	h := opt(func(_ context.Context, hh []heartbeat.Heartbeat) ([]heartbeat.Result, error) {
+		assert.Equal(t, []heartbeat.Heartbeat{tracked}, hh)
+
+		return []heartbeat.Result{
+			{
+				Status: 201,
+			},
+		}, nil
+	})
+
+	result, err := h(t.Context(), []heartbeat.Heartbeat{tracked, untracked})
+	require.NoError(t, err)
+
+	assert.Equal(t, []heartbeat.Result{
+		{
+			Status: 201,
+		},
+	}, result)
+}
+
+func testAIAppHeartbeat(projectFolder string) heartbeat.Heartbeat {
+	return heartbeat.Heartbeat{
+		Category:            heartbeat.AICodingCategory.String(),
+		Entity:              "Claude Code",
+		EntityType:          heartbeat.AppType,
+		ProjectPathOverride: projectFolder,
+		Time:                1585598060,
+		UserAgent:           "wakatime/13.0.7",
+	}
 }
 
 func testHeartbeat() heartbeat.Heartbeat {
