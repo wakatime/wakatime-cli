@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/wakatime/wakatime-cli/pkg/filter"
@@ -227,6 +228,58 @@ func TestFilter_NonFileEntity_ExistingProjectFile(t *testing.T) {
 		IncludeOnlyWithProjectFile: true,
 	})
 	require.NoError(t, err)
+}
+
+func TestFilter_NonFileEntity_RelativeProjectFolder(t *testing.T) {
+	tests := map[string]string{
+		"current directory": ".",
+		"subdirectory":      "sub",
+	}
+
+	for name, projectFolder := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".wakatime-project"), []byte{}, 0o644))
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o755))
+
+			t.Chdir(dir)
+
+			err := filter.Filter(t.Context(), testAIAppHeartbeat(projectFolder), filter.Config{
+				IncludeOnlyWithProjectFile: true,
+			})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestFilter_NonFileEntity_RelativeProjectFolder_ErrNonExistingProjectFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	err := filter.Filter(t.Context(), testAIAppHeartbeat("."), filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+
+	assert.EqualError(t, err, "filter project folder: skipping because missing .wakatime-project file in parent path")
+}
+
+func TestFilter_NonFileEntity_ErrUnresolvableProjectFolder(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("removing the current working directory is only supported on linux")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	// Removing the working directory makes resolving a relative path fail.
+	require.NoError(t, os.Remove(dir))
+
+	err := filter.Filter(t.Context(), testAIAppHeartbeat("."), filter.Config{
+		IncludeOnlyWithProjectFile: true,
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `filter project folder: skipping because failed to resolve project folder "."`)
 }
 
 func TestFilter_NonFileEntity_IncludeOnlyWithProjectFileDisabled(t *testing.T) {

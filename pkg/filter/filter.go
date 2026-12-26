@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
 	"github.com/wakatime/wakatime-cli/pkg/log"
@@ -113,7 +114,9 @@ func filterByPattern(ctx context.Context, entity string, include, exclude []rege
 // generated from AI transcripts) should be skipped when only folders with a
 // wakatime project file are tracked. Non-file heartbeats have no file path to
 // check, so the project folder is used instead. Heartbeats without a project
-// folder are not filtered, because there is no folder to look in.
+// folder are not filtered, because there is no folder to look in. A relative
+// project folder is resolved against the current working directory first; if
+// it cannot be resolved, the heartbeat is skipped rather than tracked.
 // Returns an error to signal to the caller to skip the heartbeat.
 func filterNonFileEntity(ctx context.Context, h heartbeat.Heartbeat, config Config) error {
 	if !config.IncludeOnlyWithProjectFile {
@@ -128,7 +131,12 @@ func filterNonFileEntity(ctx context.Context, h heartbeat.Heartbeat, config Conf
 		return nil
 	}
 
-	_, ok := project.FindFileOrDirectory(ctx, h.ProjectPathOverride, project.WakaTimeProjectFile)
+	folder, err := filepath.Abs(h.ProjectPathOverride)
+	if err != nil {
+		return fmt.Errorf("skipping because failed to resolve project folder %q: %s", h.ProjectPathOverride, err)
+	}
+
+	_, ok := project.FindFileOrDirectory(ctx, folder, project.WakaTimeProjectFile)
 	if !ok {
 		return fmt.Errorf("skipping because missing .wakatime-project file in parent path")
 	}

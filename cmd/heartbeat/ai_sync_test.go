@@ -758,3 +758,91 @@ func runRateLimitedClaudePromptSyncWithIncludeOnlyWithProjectFile(t *testing.T, 
 
 	return offlineCount
 }
+
+func TestRunAISyncActivity_IncludeOnlyWithProjectFile_RelativeProjectFolder(t *testing.T) {
+	tests := map[string]struct {
+		withProjectFile bool
+		expectedCalls   int
+	}{
+		"marked directory":   {withProjectFile: true, expectedCalls: 1},
+		"unmarked directory": {withProjectFile: false, expectedCalls: 0},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			resetSingleton(t)
+
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+
+			transcriptModifiedAt := time.Date(2026, 3, 18, 12, 0, 0, 0, time.UTC)
+
+			workDir, err := realpath.Realpath(t.TempDir())
+			require.NoError(t, err)
+
+			if test.withProjectFile {
+				require.NoError(t, os.WriteFile(filepath.Join(workDir, ".wakatime-project"), []byte{}, 0o644))
+			}
+
+			transcriptDir := filepath.Join(home, ".claude", "projects", "sample-project")
+			require.NoError(t, os.MkdirAll(transcriptDir, 0o755))
+
+			// No cwd in the transcript, so the project folder comes from --project-folder.
+			transcriptPath := filepath.Join(transcriptDir, "session.jsonl")
+			transcript := strings.Join([]string{
+				`{"timestamp":"2026-03-18T12:00:00Z","sessionId":"claude-session","version":"2.1.45",`,
+				`"isSidechain":false,"type":"user","message":{"role":"user","content":[`,
+				`{"type":"text","text":"Please refactor this function."}`,
+				`]}}`,
+			}, "") + "\n"
+			require.NoError(t, os.WriteFile(transcriptPath, []byte(transcript), 0o644))
+			require.NoError(t, os.Chtimes(transcriptPath, transcriptModifiedAt, transcriptModifiedAt))
+
+			// Resolve before changing the working directory below.
+			responseFile, err := filepath.Abs("testdata/api_heartbeats_response.json")
+			require.NoError(t, err)
+
+			testServerURL, router, tearDown := setupTestServer()
+			defer tearDown()
+
+			var numCalls int
+
+			router.HandleFunc("/users/current/heartbeats.bulk", func(w http.ResponseWriter, _ *http.Request) {
+				numCalls++
+
+				w.WriteHeader(http.StatusCreated)
+
+				f, err := os.Open(responseFile)
+				require.NoError(t, err)
+
+				defer f.Close()
+
+				_, err = io.Copy(w, f)
+				require.NoError(t, err)
+			})
+
+			tmpInternalFile, err := os.CreateTemp(t.TempDir(), "wakatime-internal-config")
+			require.NoError(t, err)
+			require.NoError(t, tmpInternalFile.Close())
+
+			t.Chdir(workDir)
+
+			v := viper.New()
+			v.Set("api-url", testServerURL)
+			v.Set("heartbeat-rate-limit-seconds", 0)
+			v.Set("include-only-with-project-file", true)
+			v.Set("internal-config", tmpInternalFile.Name())
+			v.Set("key", "00000000-0000-4000-8000-000000000000")
+			v.Set("plugin", "plugin/0.0.1")
+			v.Set("project-folder", ".")
+			v.Set("timeout", 5)
+			v.Set("internal.ai_logs_last_parsed_at", time.Date(2026, 3, 18, 11, 0, 0, 0, time.UTC).Format(ini.DateFormat))
+
+			code, err := cmdheartbeat.RunAISyncActivity(t.Context(), v)
+			require.NoError(t, err)
+			assert.Equal(t, 0, code)
+			assert.Equal(t, test.expectedCalls, numCalls)
+		})
+	}
+}
