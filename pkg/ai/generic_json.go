@@ -32,6 +32,7 @@ type genericAIProvider struct {
 	sqliteTables        []string
 	sqliteQuery         func(table, projection string, after time.Time) (string, []any)
 	sqliteEvents        func(table string, row map[string]any) []genericAIEvent
+	newJSONLEventParser func() func(any) genericAIEvent
 	sqliteParserVersion int
 	containerKey        string
 	preferMessagesFile  bool
@@ -458,14 +459,14 @@ func genericAIHeartbeats(
 
 // genericAIEvents buffers the first event to preserve the file timestamp fallback
 // for single-value transcripts without materializing an entire SQLite table.
-func genericAIEvents(path string, values iter.Seq[any]) iter.Seq[genericAIEvent] {
+func genericAIEvents(path string, values iter.Seq[any], parse func(any) genericAIEvent) iter.Seq[genericAIEvent] {
 	return func(yield func(genericAIEvent) bool) {
 		var first genericAIEvent
 
 		count := 0
 
 		for value := range values {
-			event := genericAIEventFromValue(value)
+			event := parse(value)
 			count++
 
 			if count == 1 {
@@ -500,7 +501,12 @@ func genericAIHeartbeatsFromValues(
 	path string,
 	values iter.Seq[any],
 ) (Heartbeats, error) {
-	return genericAIHeartbeatsFromEvents(ctx, provider, path, genericAIEvents(path, values), &genericAIParseState{})
+	parse := genericAIEventFromValue
+	if provider.newJSONLEventParser != nil {
+		parse = provider.newJSONLEventParser()
+	}
+
+	return genericAIHeartbeatsFromEvents(ctx, provider, path, genericAIEvents(path, values, parse), &genericAIParseState{})
 }
 
 func genericAIHeartbeatsFromEvents(
