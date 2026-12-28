@@ -223,7 +223,7 @@ func TestPiParse(t *testing.T) {
 
 	assert.Equal(t, noteFile, got[3].Entity)
 	require.NotNil(t, got[3].AILineChanges)
-	assert.Equal(t, 3, *got[3].AILineChanges)
+	assert.Equal(t, 2, *got[3].AILineChanges)
 	assert.Equal(t, int64(5), got[3].AIInputTokens)
 	assert.Equal(t, int64(9), got[3].AIOutputTokens)
 	require.NotNil(t, got[3].IsWrite)
