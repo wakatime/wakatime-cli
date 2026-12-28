@@ -606,6 +606,11 @@ func (g Pi) toolLineChanges(toolName string, msg piMessage, args map[string]inte
 
 	for _, key := range []string{"content", "text", "newText", "new_text"} {
 		if value := piStringValue(args, key); value != "" {
+			if strings.EqualFold(toolName, "write") {
+				// The final newline terminates a line. Keep any blank lines before it.
+				value = strings.TrimSuffix(value, "\n")
+			}
+
 			return countStringLines(value), true
 		}
 	}
