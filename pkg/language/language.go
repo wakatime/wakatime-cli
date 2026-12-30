@@ -116,7 +116,7 @@ func detectSpecialCases(ctx context.Context, fp string) (heartbeat.Language, boo
 	}
 
 	// nolint
-	if strings.HasPrefix(ext, ".h") || strings.HasPrefix(ext, ".c") {
+	if isCFamilyExtension(ext) {
 		if correspondingFileExists(fp, ".c") {
 			return heartbeat.LanguageC, true
 		}
@@ -186,6 +186,21 @@ func detectOverrideCases(ctx context.Context, fp string, language heartbeat.Lang
 	}
 
 	return language
+}
+
+// isCFamilyExtension returns true, if the lowercased extension belongs to a C or C++ source, header,
+// module or OpenCL kernel file. A prefix check is not enough here, because extensions of many other
+// languages, e.g. .css, .cs, .html and .hs, start with .c or .h as well.
+func isCFamilyExtension(ext string) bool {
+	switch ext {
+	case ".c", ".cc", ".cp", ".cpp", ".cxx", ".c++",
+		".h", ".hh", ".hp", ".hpp", ".hxx", ".h++",
+		".ccm", ".cppm", ".cxxm", ".c++m",
+		".cl":
+		return true
+	default:
+		return false
+	}
 }
 
 // folderContainsCFiles returns true, if filder contains c files.

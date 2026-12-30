@@ -3,6 +3,8 @@ package language_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
@@ -241,6 +243,54 @@ func TestDetect_NonHeaderFile_C_FilesInFolder(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, heartbeat.LanguagePython, lang)
+}
+
+func TestDetect_NonCFamilyFile_C_And_CPP_FilesInFolder(t *testing.T) {
+	tests := map[string]heartbeat.Language{
+		".cfg":   heartbeat.LanguageINI,
+		".clj":   heartbeat.LanguageClojure,
+		".cmake": heartbeat.LanguageCMake,
+		".cs":    heartbeat.LanguageCSharp,
+		".css":   heartbeat.LanguageCSS,
+		".hs":    heartbeat.LanguageHaskell,
+		".html":  heartbeat.LanguageHTML,
+	}
+
+	dir := t.TempDir()
+
+	for _, name := range []string{"main.c", "other.cpp"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
+	}
+
+	for ext, expected := range tests {
+		// main.* has a corresponding .c file, page.* only shares the folder with C and C++ files.
+		for _, name := range []string{"main" + ext, "page" + ext} {
+			t.Run(name, func(t *testing.T) {
+				fp := filepath.Join(dir, name)
+				require.NoError(t, os.WriteFile(fp, nil, 0600))
+
+				lang, err := language.Detect(t.Context(), fp, false)
+				require.NoError(t, err)
+
+				assert.Equal(t, expected, lang)
+			})
+		}
+	}
+}
+
+func TestDetect_CFamilyFile_CPP_FilesInFolder(t *testing.T) {
+	dir := t.TempDir()
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "other.cpp"), nil, 0600))
+
+	for _, name := range []string{"main.cc", "main.cl", "main.cppm", "main.h", "main.hh", "main.hpp", "main.hxx"} {
+		t.Run(name, func(t *testing.T) {
+			lang, err := language.Detect(t.Context(), filepath.Join(dir, name), false)
+			require.NoError(t, err)
+
+			assert.Equal(t, heartbeat.LanguageCPP, lang)
+		})
+	}
 }
 
 func TestDetect_Perl_Over_Prolog(t *testing.T) {
