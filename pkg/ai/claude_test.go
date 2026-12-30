@@ -777,6 +777,65 @@ func TestClaudeParse_RetainsProjectFolderFromSkippedFileLine(t *testing.T) {
 	assert.Equal(t, filepath.Dir("/workspace/project/main.go"), got[0].ProjectPathOverride)
 }
 
+func TestClaudeParse_SubagentToolResultWithoutToolUseResult(t *testing.T) {
+	tests := map[string]struct {
+		Content  string
+		Expected int
+	}{
+		"text result": {
+			Content:  `[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok","is_error":false}]`,
+			Expected: 1,
+		},
+		"image result": {
+			Content:  `[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"image"}]}]`,
+			Expected: 1,
+		},
+		"sidechain prompt": {
+			Content:  `[{"type":"text","text":"look into this"}]`,
+			Expected: 0,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+
+			transcriptDir := filepath.Join(
+				home, ".claude", "projects", "sample-project", "claude-session", "subagents",
+			)
+			require.NoError(t, os.MkdirAll(transcriptDir, 0o755))
+
+			transcript := strings.Join([]string{
+				`{"timestamp":"2026-03-18T12:00:00Z","sessionId":"claude-session","version":"2.1.358",`,
+				`"cwd":"/workspace/project","isSidechain":true,"type":"user",`,
+				`"message":{"role":"user","content":` + tt.Content + `}}`,
+			}, "") + "\n"
+			require.NoError(t, os.WriteFile(
+				filepath.Join(transcriptDir, "agent-worker.jsonl"), []byte(transcript), 0o644,
+			))
+
+			parser := ai.Claude{
+				After: time.Date(2026, 3, 18, 11, 0, 0, 0, time.UTC),
+			}
+
+			got, err := parser.Parse(t.Context())
+			require.NoError(t, err)
+			require.Len(t, got, tt.Expected)
+
+			if tt.Expected == 0 {
+				return
+			}
+
+			assert.Equal(t, heartbeat.AppType, got[0].EntityType)
+			assert.Equal(t, "claude-session", got[0].AISession)
+			assert.Equal(t, "/workspace/project", got[0].ProjectPathOverride)
+			assert.Zero(t, got[0].AIPromptLength)
+		})
+	}
+}
+
 func TestClaudeParse_DoesNotUseEditorUserAgentWithoutIDEContext(t *testing.T) {
 	ctx := context.Background()
 

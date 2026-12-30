@@ -959,7 +959,7 @@ func (g Claude) claudeAppHeartbeat(
 	lineChanges := g.appLineChanges(logLine.ToolUseResult)
 
 	promptLength := claudePromptLength(logLine)
-	if lineChanges == 0 && promptLength == 0 {
+	if lineChanges == 0 && promptLength == 0 && !claudeHasBareToolResult(logLine) {
 		return nil
 	}
 
@@ -1350,6 +1350,23 @@ func (r toolUseResult) appLineChanges() int {
 	}
 
 	return lineChanges
+}
+
+// claudeHasBareToolResult reports whether the line is a tool result without the
+// structured toolUseResult field. Claude Code usually omits that field from
+// subagent transcripts, leaving only the tool_result block in the message.
+func claudeHasBareToolResult(logLine claudeLogLine) bool {
+	if logLine.ToolUseResult != nil || logLine.Message == nil {
+		return false
+	}
+
+	for _, item := range logLine.Message.Content {
+		if item.Type == "tool_result" {
+			return true
+		}
+	}
+
+	return false
 }
 
 func claudePromptLength(logLine claudeLogLine) int {
