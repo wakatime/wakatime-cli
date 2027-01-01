@@ -2,7 +2,6 @@ package ai
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -57,6 +56,8 @@ type (
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
+	piMessageContent []piContentBlock
+
 	piMessage struct {
 		Role       string           `json:"role"`
 		Content    piMessageContent `json:"content"`
@@ -83,22 +84,16 @@ type (
 	}
 )
 
-// piMessageContent accepts both shapes Pi writes for `message.content`:
-// an array of content blocks, or a plain string (Pi uses it for system messages).
-type piMessageContent []piContentBlock
-
 func (c *piMessageContent) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(data) == 0 || string(data) == "null" {
 		*c = nil
 
 		return nil
 	}
 
-	if trimmed[0] == '"' {
+	if data[0] == '"' {
 		var text string
-		if err := json.Unmarshal(trimmed, &text); err != nil {
+		if err := json.Unmarshal(data, &text); err != nil {
 			return err
 		}
 
@@ -114,7 +109,7 @@ func (c *piMessageContent) UnmarshalJSON(data []byte) error {
 	}
 
 	var blocks []piContentBlock
-	if err := json.Unmarshal(trimmed, &blocks); err != nil {
+	if err := json.Unmarshal(data, &blocks); err != nil {
 		return err
 	}
 
