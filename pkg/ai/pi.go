@@ -56,9 +56,11 @@ type (
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
+	piMessageContent []piContentBlock
+
 	piMessage struct {
 		Role       string           `json:"role"`
-		Content    []piContentBlock `json:"content"`
+		Content    piMessageContent `json:"content"`
 		Provider   string           `json:"provider"`
 		Model      string           `json:"model"`
 		ToolCallID string           `json:"toolCallId"`
@@ -81,6 +83,40 @@ type (
 		Arguments map[string]interface{}
 	}
 )
+
+func (c *piMessageContent) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || string(data) == "null" {
+		*c = nil
+
+		return nil
+	}
+
+	if data[0] == '"' {
+		var text string
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+
+		if text == "" {
+			*c = nil
+
+			return nil
+		}
+
+		*c = piMessageContent{{Type: "text", Text: text}}
+
+		return nil
+	}
+
+	var blocks []piContentBlock
+	if err := json.Unmarshal(data, &blocks); err != nil {
+		return err
+	}
+
+	*c = blocks
+
+	return nil
+}
 
 var piSuccessPathPattern = regexp.MustCompile(`(?i)\b(?:in|to)\s+([~/A-Za-z]:[^\s]+|/[^\s]+)`)
 

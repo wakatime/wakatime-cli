@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/wakatime/wakatime-cli/pkg/ai"
 	"github.com/wakatime/wakatime-cli/pkg/heartbeat"
+	"github.com/wakatime/wakatime-cli/pkg/log"
 )
 
 func TestPiParse(t *testing.T) {
@@ -228,6 +230,96 @@ func TestPiParse(t *testing.T) {
 	assert.Equal(t, int64(9), got[3].AIOutputTokens)
 	require.NotNil(t, got[3].IsWrite)
 	assert.True(t, *got[3].IsWrite)
+}
+
+func TestPiParse_StringMessageContent(t *testing.T) {
+	var logs bytes.Buffer
+
+	ctx := log.ToContext(context.Background(), log.New(&logs))
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	projectDir := filepath.Join(home, "project")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+
+	sessionsDir := filepath.Join(home, ".pi", "agent", "sessions", "--tmp-project--")
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+
+	transcriptPath := filepath.Join(sessionsDir, "2026-04-19T12-00-00-000Z_session-str.jsonl")
+	transcript := strings.Join([]string{
+		mustJSONLine(t, map[string]interface{}{
+			"type":      "session",
+			"version":   3,
+			"id":        "session-str",
+			"timestamp": "2026-04-19T12:00:00.000Z",
+			"cwd":       projectDir,
+		}),
+		mustJSONLine(t, map[string]interface{}{
+			"type":      "message",
+			"id":        "s1",
+			"parentId":  nil,
+			"timestamp": "2026-04-19T12:00:00.500Z",
+			"message": map[string]interface{}{
+				"role":      "system",
+				"content":   "",
+				"timestamp": int64(1776600000500),
+			},
+		}),
+		mustJSONLine(t, map[string]interface{}{
+			"type":      "message",
+			"id":        "s2",
+			"parentId":  "s1",
+			"timestamp": "2026-04-19T12:00:00.700Z",
+			"message": map[string]interface{}{
+				"role":      "system",
+				"content":   "You are a coding assistant.",
+				"timestamp": int64(1776600000700),
+			},
+		}),
+		mustJSONLine(t, map[string]interface{}{
+			"type":      "message",
+			"id":        "c1",
+			"parentId":  "s2",
+			"timestamp": "2026-04-19T12:00:00.900Z",
+			"message": map[string]interface{}{
+				"role":       "custom",
+				"customType": "notification",
+				"content":    "web-search-content-ready",
+				"display":    true,
+				"timestamp":  int64(1776600000900),
+			},
+		}),
+		mustJSONLine(t, map[string]interface{}{
+			"type":      "message",
+			"id":        "u1",
+			"parentId":  "c1",
+			"timestamp": "2026-04-19T12:00:01.000Z",
+			"message": map[string]interface{}{
+				"role":      "user",
+				"content":   "Inspect main.go",
+				"timestamp": int64(1776600001000),
+			},
+		}),
+	}, "\n") + "\n"
+	require.NoError(t, os.WriteFile(transcriptPath, []byte(transcript), 0o644))
+
+	parser := ai.Pi{
+		After:             time.Date(2026, 4, 19, 11, 59, 0, 0, time.UTC),
+		FallbackUserAgent: "plugin/0.0.1",
+	}
+
+	got, err := parser.Parse(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, logs.String())
+	require.Len(t, got, 1)
+
+	assert.Equal(t, "Pi 2026-04-19T12-00-00-000Z_session-str", got[0].Entity)
+	assert.Equal(t, heartbeat.AppType, got[0].EntityType)
+	assert.Equal(t, "session-str", got[0].AISession)
+	assert.Equal(t, len([]rune("Inspect main.go")), got[0].AIPromptLength)
+	assert.Equal(t, projectDir, got[0].ProjectPathOverride)
 }
 
 func TestPiParse_NoPiSessionsDir(t *testing.T) {
