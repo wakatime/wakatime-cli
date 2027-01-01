@@ -15,9 +15,18 @@ func (g OMP) Parse(ctx context.Context) (Heartbeats, error) {
 		return nil, err
 	}
 
-	root := filepath.Join(home, ".omp", "agent", "sessions")
+	root := filepath.Join(home, ".omp")
 
-	return parseGenericProvider(ctx, g, ParserConfig(g), genericJSONPaths(root, ".jsonl"))
+	// Named profiles (omp --profile <name>) keep sessions under profiles/<name>/agent/sessions.
+	profileRoots, err := immediateChildPaths(filepath.Join(root, "profiles"), filepath.Join("agent", "sessions"))
+	if err != nil {
+		return nil, err
+	}
+
+	paths := genericJSONPaths(filepath.Join(root, "agent", "sessions"), ".jsonl")
+	paths.roots = append(paths.roots, profileRoots...)
+
+	return parseGenericProvider(ctx, g, ParserConfig(g), paths)
 }
 
 // Name returns the OMP parser name.
