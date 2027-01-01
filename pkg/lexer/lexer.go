@@ -38,6 +38,7 @@ func customLexers() []Lexer {
 		Befunge{},
 		Blazor{},
 		BlitzMax{},
+		Blood{},
 		Boa{},
 		Boo{},
 		Boogie{},

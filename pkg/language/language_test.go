@@ -337,6 +337,10 @@ func TestDetect_ChromaTopLanguagesRetrofit(t *testing.T) {
 			GuessLanguage: true,
 			Expected:      heartbeat.LanguageBash,
 		},
+		"blood": {
+			Filepaths: []string{"path/to/file.blood"},
+			Expected:  heartbeat.LanguageBlood,
+		},
 		"c": {
 			Filepaths: []string{"path/to/file.c"},
 			Expected:  heartbeat.LanguageC,

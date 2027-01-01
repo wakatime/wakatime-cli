@@ -87,6 +87,7 @@ func languageTests() map[string]heartbeat.Language {
 		"Blazor":                           heartbeat.LanguageBlazor,
 		"BlitzBasic":                       heartbeat.LanguageBlitzBasic,
 		"BlitzMax":                         heartbeat.LanguageBlitzMax,
+		"Blood":                            heartbeat.LanguageBlood,
 		"Bluespec":                         heartbeat.LanguageBluespec,
 		"BNF":                              heartbeat.LanguageBNF,
 		"Boa":                              heartbeat.LanguageBoa,
