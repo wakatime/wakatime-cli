@@ -33,6 +33,7 @@ func TestChromaLanguagesRegister(t *testing.T) {
 		"befunge":                       heartbeat.LanguageBefunge,
 		"blazor":                        heartbeat.LanguageBlazor,
 		"blitzmax":                      heartbeat.LanguageBlitzMax,
+		"blood":                         heartbeat.LanguageBlood,
 		"boa":                           heartbeat.LanguageBoa,
 		"boo":                           heartbeat.LanguageBoo,
 		"boogie":                        heartbeat.LanguageBoogie,

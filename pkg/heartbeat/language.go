@@ -244,6 +244,8 @@ const (
 	LanguageBlitzBasic
 	// LanguageBlitzMax represents the BlitzMax programming language.
 	LanguageBlitzMax
+	// LanguageBlood represents the Blood programming language.
+	LanguageBlood
 	// LanguageBluespec represents the Bluespec programming language.
 	LanguageBluespec
 	// LanguageBNF represents the BNF programming language.
@@ -1801,6 +1803,7 @@ const (
 	languageBlazorStr                      = "Blazor"
 	languageBlitzBasicStr                  = "BlitzBasic"
 	languageBlitzMaxStr                    = "BlitzMax"
+	languageBloodStr                       = "Blood"
 	languageBluespecStr                    = "Bluespec"
 	languageBNFStr                         = "BNF"
 	languageBoaStr                         = "Boa"
