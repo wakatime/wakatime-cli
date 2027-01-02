@@ -1064,6 +1064,8 @@ func (g OpenCode) toolHeartbeats(
 	}
 
 	switch part.Tool {
+	case "read":
+		return g.readHeartbeats(version, model, sessionID, cwd, timestamp, *part.State)
 	case "edit":
 		return g.editHeartbeats(version, model, sessionID, cwd, timestamp, *part.State)
 	case "write":
@@ -1073,6 +1075,47 @@ func (g OpenCode) toolHeartbeats(
 	default:
 		return nil
 	}
+}
+
+func (g OpenCode) readHeartbeats(
+	version string,
+	model string,
+	sessionID string,
+	cwd string,
+	timestamp time.Time,
+	state openCodeToolState,
+) Heartbeats {
+	var input struct {
+		Path     string `json:"path"`
+		FilePath string `json:"filePath"`
+	}
+	if err := json.Unmarshal(state.Input, &input); err != nil {
+		return nil
+	}
+
+	path := firstNonEmptyString(input.Path, input.FilePath)
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+
+	// OpenCode also uses read to list directories. Only v2 records structured entries.
+	var output struct {
+		Entries json.RawMessage `json:"entries"`
+	}
+	if json.Unmarshal(state.Structured, &output) == nil && output.Entries != nil {
+		return nil
+	}
+
+	filePath := openCodeResolvePath(cwd, path)
+	if info, err := os.Stat(filePath); err == nil && info.IsDir() {
+		return nil
+	}
+
+	h := g.fileHeartbeat(version, model, sessionID, filePath, 0, timestamp)
+	h.IsWrite = heartbeat.PointerTo(false)
+	h.AILineChanges = nil
+
+	return Heartbeats{h}
 }
 
 func (g OpenCode) editHeartbeats(

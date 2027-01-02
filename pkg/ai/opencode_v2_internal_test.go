@@ -203,3 +203,37 @@ func TestOpenCodeV2UnsuccessfulTools(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeReadHeartbeats(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name, status, input, structured string
+		wantFile                        bool
+	}{
+		{"v2", "completed", `{"path":"main.go"}`, "", true},
+		{"legacy", "completed", `{"filePath":"main.go"}`, "", true},
+		{"failed", "error", `{"path":"main.go"}`, "", false},
+		{"missing path", "completed", `{}`, "", false},
+		{"listing", "completed", `{"path":"gone"}`, `{"entries":[]}`, false},
+		{"directory", "completed", `{"path":"."}`, "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			part := openCodePart{Type: "tool", Tool: "read", State: &openCodeToolState{
+				Status: tt.status, Input: json.RawMessage(tt.input), Structured: json.RawMessage(tt.structured),
+			}}
+
+			hh := (OpenCode{}).toolHeartbeats("2.0.0", "model", "session", dir, time.Now(), part)
+			if !tt.wantFile {
+				require.Empty(t, hh)
+				return
+			}
+
+			require.Len(t, hh, 1)
+			assert.Equal(t, heartbeat.FileType, hh[0].EntityType)
+			assert.Equal(t, filepath.Join(dir, "main.go"), hh[0].Entity)
+			assert.Equal(t, "session", hh[0].AISession)
+			assert.Equal(t, heartbeat.PointerTo(false), hh[0].IsWrite)
+			assert.Nil(t, hh[0].AILineChanges)
+		})
+	}
+}
